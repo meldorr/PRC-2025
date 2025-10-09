@@ -122,83 +122,6 @@ def haversine(lat1, lon1, lat2, lon2):
 # df_fuel = df_fuel[:1]
 
 # %%
-
-# ---- function to process a single fuel_row ----
-def process_flight_row(fuel_row):
-    flight_id = fuel_row["flight_id"]
-    start_time = fuel_row["start"]
-    end_time = fuel_row["end"]
-    fuel_burnt_kg = fuel_row["fuel_kg"]
-
-    file_path = os.path.join(FLIGHT_PATH, f"{flight_id}.parquet")
-    if not os.path.exists(file_path):
-        print(f"⚠️ Missing file for flight_id: {flight_id}")
-        return None
-
-    # Read the flight parquet
-    df_sub = pd.read_parquet(file_path)
-    df_sub["timestamp"] = pd.to_datetime(df_sub["timestamp"])
-
-    # Find closest rows by timestamp
-    start_row = df_sub.iloc[(df_sub["timestamp"] - start_time).abs().argmin()]
-    end_row = df_sub.iloc[(df_sub["timestamp"] - end_time).abs().argmin()]
-
-    # Compute Haversine distance
-    distance_km = haversine(
-        start_row["latitude"], start_row["longitude"],
-        end_row["latitude"], end_row["longitude"]
-    )
-
-    return {
-        "flight_id": flight_id,
-        "start_time": start_time,
-        "end_time": end_time,
-        "distance_km": distance_km,
-        "fuel_kg": fuel_burnt_kg,
-        "typecode": df_sub["typecode"].unique()[0],
-    }
-
-
-# ---- Run in parallel ----
-results = Parallel(n_jobs=3, verbose=10)(
-    delayed(process_flight_row)(row) for _, row in df_fuel.iterrows()
-)
-
-# Filter out None results (missing files, errors)
-distances = [r for r in results if r is not None]
-
-# Convert to DataFrame
-df_distance = pd.DataFrame(distances)
-print(df_distance.head())
-
-# %%
-import matplotlib.pyplot as plt
-
-# Get unique aircraft types
-types = df_distance['typecode'].unique()
-
-# Create subplots
-fig, axes = plt.subplots(len(types), 1, figsize=(8, 5 * len(types)), sharex=True, sharey=True)
-
-# If there's only one type, axes may not be an array
-if len(types) == 1:
-    axes = [axes]
-
-# Plot each type separately
-for ax, t in zip(axes, types):
-    subset = df_distance[df_distance['typecode'] == t]
-    ax.scatter(subset['distance_km'], subset['fuel_kg'], label=t)
-    ax.set_title(f"{t} — Distance vs Fuel Burn")
-    ax.set_xlim(-50, 1250)
-    ax.set_ylim(-200, 12500)
-    ax.set_xlabel("Distance (km)")
-    ax.set_ylabel("Fuel Burn (kg)")
-    ax.legend()
-
-plt.tight_layout()
-plt.show()
-
-# %%
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 import pandas as pd
@@ -234,6 +157,9 @@ for _, fuel_row in sample_rows.iterrows():
 
     start_point = df_sub.iloc[start_idx]
     end_point = df_sub.iloc[end_idx]
+
+    # start_point = df_sub.iloc[0]
+    # end_point = df_sub.iloc[-1]
 
     # --- Create subplots ---
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 8), sharex=False)
@@ -286,3 +212,300 @@ for _, fuel_row in sample_rows.iterrows():
     # Save figure
     plt.savefig(f"figures/{counter:03d}_randsample.png", dpi=150)
     plt.show()
+
+# %%
+from typing import Tuple, Optional
+from openap.phase import FlightPhase
+
+def count_adsb_acars(df_segment: pd.DataFrame) -> Tuple[int, int]:
+    adsb_count = (df_segment['source'].str.upper() == 'ADSB').sum()
+    acars_count = (df_segment['source'].str.upper() == 'ACARS').sum()
+    return adsb_count, acars_count
+
+def get_aircraft_type(df_segment: pd.DataFrame) -> Optional[str]:
+    if "typecode" not in df_segment.columns or df_sub.empty:
+        return None
+
+    unique_types = df_segment["typecode"].dropna().unique()
+
+    if len(unique_types) == 0:
+        return None  # no valid typecodes
+    if len(unique_types) > 1:
+        print(f"⚠️ Multiple typecodes found: {unique_types}")
+        return None
+
+    return str(unique_types[0])
+
+def get_feature_stats(df_segment: pd.DataFrame, feature_name: str) -> float:
+    """
+    take the segment and feature name, return mean, stdev, min, and max of the feature
+    """
+
+    return df_segment[feature_name].mean(), df_segment[feature_name].std(), df_segment[feature_name].min(), df_segment[feature_name].max()
+
+def compute_groundspeed_rate(df: pd.DataFrame) -> pd.Series:
+    if not {"timestamp", "groundspeed"}.issubset(df.columns):
+        raise ValueError("DataFrame must contain 'timestamp' and 'groundspeed' columns")
+
+    df_sorted = df.sort_values("timestamp").reset_index()
+    df_sorted["timestamp"] = pd.to_datetime(df_sorted["timestamp"])
+
+    dt = df_sorted["timestamp"].diff().dt.total_seconds()
+    dgs = df_sorted["groundspeed"].diff()
+    gs_rate = dgs / dt
+
+    # Re-align to original index order
+    gs_rate.index = df_sorted["index"]
+    gs_rate = gs_rate.reindex(df.index)
+
+    return gs_rate
+
+def compute_flight_phase(df):
+    """
+    How does this handle data with no groundspeed, and VR?
+    """
+    # Ensure DataFrame is sorted by timestamp
+    df = df.sort_values("timestamp").reset_index(drop=True)
+    
+    # Compute time since start in seconds
+    ts = (df["timestamp"] - df["timestamp"].iloc[0]).dt.total_seconds()
+    alt = df["altitude"].values
+    spd = df["groundspeed"].values
+    roc = df["vertical_rate"].values
+
+    # Initialize and set up flight phase detector
+    fp = FlightPhase()
+    fp.set_trajectory(ts, alt, spd, roc)
+
+    # Get phase labels
+    labels = fp.phaselabel()
+
+    # Return as pandas Series aligned to df
+    return pd.Series(labels, index=df.index, name="phase")
+
+def count_flight_phases(df):
+    # Compute phase labels first
+    df = df.copy()
+    df["phase"] = compute_flight_phase(df)
+
+    # Identify transitions between consecutive phases
+    phase_changes = df["phase"].shift(1) != df["phase"]
+    segment_ids = phase_changes.cumsum()
+
+    # Count one occurrence per continuous phase segment
+    segment_counts = df["phase"].value_counts()
+
+    # Extract counts for each phase of interest
+    n_climb = segment_counts.get("CL", 0)
+    n_cruise = segment_counts.get("CR", 0)
+    n_descent = segment_counts.get("DE", 0)
+
+    return {
+        "CL": int(n_climb),
+        "CR": int(n_cruise),
+        "DE": int(n_descent)
+    }
+
+import pandas as pd
+from typing import Optional
+
+def get_segment_duration(df: pd.DataFrame) -> Optional[float]:
+    if "timestamp" not in df.columns or df.empty:
+        return None
+
+    df = df.copy()
+    df["timestamp"] = pd.to_datetime(df["timestamp"])
+    df = df.sort_values("timestamp")
+
+    duration = (df["timestamp"].iloc[-1] - df["timestamp"].iloc[0]).total_seconds()
+    return duration if duration >= 0 else None
+
+from joblib import Parallel, delayed
+import pandas as pd
+import os
+
+sample_rows = df_fuel
+
+# Add new columns to store results
+sample_rows["n_adsb"] = 0
+sample_rows["n_acars"] = 0
+
+# --- Main execution ---
+features = ["groundspeed", "vertical_rate", "altitude", "gs_rate"]
+# sample_rows = df_fuel.head(50)
+# N = min(20, len(df_fuel))  # adjust as needed
+# sample_rows = df_fuel.sample(n=N, random_state=42)
+
+for idx, fuel_row in sample_rows.iterrows():
+    if(idx % 1000 == 0):
+        print(f"{idx}/{len(sample_rows)}")
+
+    flight_id = fuel_row["flight_id"]
+    start_time = fuel_row["start"]
+    end_time = fuel_row["end"]
+
+    file_path = os.path.join(FLIGHT_PATH, f"{flight_id}.parquet")
+    if not os.path.exists(file_path):
+        print(f"⚠️ Missing file for {flight_id}")
+        continue
+
+    # --- Read the flight data ---
+    df_sub = pd.read_parquet(file_path)
+    df_sub["timestamp"] = pd.to_datetime(df_sub["timestamp"])
+
+    # Find closest start/end indices
+    start_idx = (df_sub["timestamp"] - start_time).abs().argmin()
+    end_idx = (df_sub["timestamp"] - end_time).abs().argmin()
+
+    df_sub["gs_rate"] = compute_groundspeed_rate(df_sub)
+
+    df_sub = df_sub.iloc[start_idx:end_idx + 1].reset_index(drop=True)
+
+    # Keep only data between start and end
+    if start_idx > end_idx:
+        start_idx, end_idx = end_idx, start_idx  # ensure correct order
+
+    # Count ADSB and ACARS
+    n_adsb, n_acars = count_adsb_acars(df_sub)
+    phase_counts = count_flight_phases(df_sub)
+
+    # --- Store common values ---
+    sample_rows.loc[idx, "n_adsb"] = n_adsb
+    sample_rows.loc[idx, "n_acars"] = n_acars
+    sample_rows.loc[idx, "ac_type"] = get_aircraft_type(df_sub)
+    sample_rows.loc[idx, "duration"] = get_segment_duration(df_sub)
+    sample_rows.loc[idx, "n_climb"] = phase_counts['CL']
+    sample_rows.loc[idx, "n_cruise"] = phase_counts['CR']
+    sample_rows.loc[idx, "n_descent"] = phase_counts['DE']
+
+    # --- Automatically compute and assign stats ---
+    for feature in features:
+        mean, std, min_val, max_val = get_feature_stats(df_sub, feature)
+        sample_rows.loc[idx, f"{feature}_mean"] = mean
+        sample_rows.loc[idx, f"{feature}_std"] = std
+        sample_rows.loc[idx, f"{feature}_min"] = min_val
+        sample_rows.loc[idx, f"{feature}_max"] = max_val
+
+if(len(sample_rows) >= 133984):
+    sample_rows.to_parquet('data/fuel_features.parquet')
+
+# %%
+df = pd.read_parquet("data/fuel_train.parquet")
+df["start"] = pd.to_datetime(df_fuel["start"])
+df["end"] = pd.to_datetime(df_fuel["end"])
+
+df["duration"] = (df["end"] - df["start"]).dt.total_seconds()
+
+df["fuel_rate"] = df["fuel_kg"] / df["duration"]
+
+# Example: assume you already have your valid_rates Series
+# lower, upper = valid_rates.quantile([0.01, 0.99])
+
+lower, upper = df["fuel_rate"].quantile([0.01, 0.99])
+
+below = (df["fuel_rate"] < lower).sum()
+above = (df["fuel_rate"] > upper).sum()
+
+print(f"1st percentile: {lower:.3f}")
+print(f"99th percentile: {upper:.3f}")
+print(f"Range (1–99%): [{lower:.3f}, {upper:.3f}]")
+print(f"Count below lower bound: {below}")
+print(f"Count above upper bound: {above}")
+print(f"Total outliers (outside 1–99% range): {below + above}, {(below+above)/len(df) * 100}")
+
+df["fuel_rate"][df["fuel_rate"] <= 10].hist(bins=30, edgecolor="black")
+
+plt.title("Distribution of Fuel Rate")
+plt.xlabel("Fuel Rate [kg/s]")
+plt.ylabel("Frequency")
+# plt.xlim(-0.1, 5)
+plt.grid(True, linestyle="--", alpha=0.6)
+plt.show()
+
+df["duration"][df["fuel_rate"] <= 10].hist(bins=30, edgecolor="black")
+
+plt.title("Distribution of Fuel Rate")
+plt.xlabel("Duration [s]")
+plt.ylabel("Frequency")
+# plt.xlim(-0.1, 5)
+plt.grid(True, linestyle="--", alpha=0.6)
+plt.show()
+
+# %%
+df_sub = df_sub[df_sub["source"] == "adsb"].reset_index(drop=True)
+df_sub["phase"] = compute_flight_phase(df_sub)
+df_sub = df_sub[df_sub["phase"] != "NA"].reset_index(drop=True)
+
+# --- Prepare data ---
+ts = (df_sub["timestamp"] - df_sub["timestamp"].iloc[0]).dt.total_seconds()
+alt = df_sub["altitude"].values
+labels = df_sub["phase"].values
+
+# --- Plot ---
+phase_colors = {
+    "CL": "blue",
+    "CR": "orange",
+    "DE": "green"
+}
+
+plt.figure(figsize=(10, 6))
+
+for phase, color in phase_colors.items():
+    mask = labels == phase
+    plt.plot(ts[mask], alt[mask], color=color, label=phase)
+
+plt.xlabel("Time (seconds)")
+plt.ylabel("Altitude (ft)")
+plt.title("Flight Altitude vs Time by Phase")
+plt.legend(title="Phase")
+plt.grid(True)
+plt.show()
+
+# %%
+# Determine which column has the dominant value for each row
+def get_phase(row):
+    if row['n_climb'] >= row['n_cruise'] and row['n_climb'] >= row['n_descent']:
+        return 'CL'
+    elif row['n_cruise'] >= row['n_climb'] and row['n_cruise'] >= row['n_descent']:
+        return 'CR'
+    else:
+        return 'DE'
+
+# Create the new 'phase' column
+sample_rows['phase'] = sample_rows.apply(get_phase, axis=1)
+
+sample_rows['fuel_rate'] = sample_rows['fuel_kg']/ sample_rows['duration']
+
+# Define colors for each phase
+phase_colors = {'CL': 'blue', 'CR': 'orange', 'DE': 'green'}
+
+# Create subplots
+fig, axes = plt.subplots(3, 1, figsize=(8, 10), sharex=True)
+
+# Loop through each phase and its corresponding subplot
+for ax, (phase, color) in zip(axes, phase_colors.items()):
+    subset = sample_rows[sample_rows['phase'] == phase]
+    ax.hist(
+        subset['fuel_rate'],
+        bins=30,
+        range=(0, 5),
+        color=color,
+        alpha=0.7,
+        edgecolor='black'
+    )
+    ax.set_title(f'Fuel Rate Distribution — {phase}')
+    ax.set_xlim(0, 5)
+    ax.set_ylabel('Count')
+    ax.grid(True, linestyle='--', alpha=0.4)
+
+# Label x-axis only once at the bottom
+axes[-1].set_xlabel('Fuel Rate [kg/s]')
+
+# Adjust layout
+plt.tight_layout()
+plt.show()
+
+for ax, (phase, color) in zip(axes, phase_colors.items()):
+    subset = sample_rows[sample_rows['phase'] == phase]
+
+    print(phase, subset['fuel_rate'].mean())
