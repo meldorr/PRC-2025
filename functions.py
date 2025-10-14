@@ -123,5 +123,3 @@ def isa(df: pd.DataFrame) -> tuple[float|np.ndarray]:
         T0 = T1
         p0 = p1
         rho0 = rho1
-
-print(isa(pd.DataFrame({'altitude': [3000.1464]})))
