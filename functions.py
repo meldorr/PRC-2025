@@ -3,15 +3,15 @@ import numpy as np
 from geo import qdrdist_matrix
 import openap
 
-def aerodynamic_properties(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+def aerodynamic_properties(df: pd.DataFrame) -> tuple[pd.Series, pd.Series, pd.Series]:
     """
     Get relevant areodynamic properties
     Args:
-        df (DataFrame): data with typecode
+        df (DataFrame): data with type code
     Returns:
-        surface (pd.Series): wing surface area [m2]
-        cd0 (pd.Series): zero-lift drag coefficient
-        k (pd.Series): lift-induced drag factor
+        surface (Series): wing surface area [m2]
+        cd0 (Series): zero-lift drag coefficient
+        k (Series): lift-induced drag factor
     """
 
     # Get correct column name
@@ -44,6 +44,40 @@ def aerodynamic_properties(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     
     return pd.Series(surface), pd.Series(cd0), pd.Series(k)
 
+def engine_properties(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+    """
+    Get relevant engine properties
+    Args:
+        df (DataFrame): data with type code
+    Returns:
+        number (Series): number of engines
+        enine_type (Series): engine type
+    """
+
+    # Get correct column name
+    type_col = 'typecode' if 'typecode' in df.columns else 'aircraft_type'
+
+    # DataFrame with multiple type codes
+    if len(df[type_col].unique()) > 1:
+        # Collect relevant parameters
+        numbers = dict()
+        engine_types = dict()
+        for typecode in openap.prop.available_aircraft():
+            ac = openap.prop.aircraft(typecode)
+            numbers[typecode.upper()] = ac.get('engine').get('number')
+            engine_types[typecode.upper()] = ac.get('engine').get('type')
+        
+        # Map to DataFrame
+        number = df[type_col].map(numbers)
+        engine_type = df[type_col].map(engine_types)
+    # DataFrame with just one type code
+    else:
+        ac = openap.prop.aircraft(df[type_col].iloc[0])
+
+        number = [ac.get('engine').get('number')]*len(df)
+        engine_type = [ac.get('engine').get('type')]*len(df)
+    
+    return pd.Series(number), pd.Series(engine_type)
 
 def gs_estimate(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     """
