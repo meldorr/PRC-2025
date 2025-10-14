@@ -1,12 +1,10 @@
 import pandas as pd
 import numpy as np
 from geo import qdrdist_matrix
-from geopy import distance
-from bluesky.tools import geo
 
 def gs_estimate(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     """
-    Estimate the ground speed based on position change
+    Estimate the ground speed and track angle based on position change
     Args:
         df (DataFrame): data with lats and lons
     Returns:
@@ -44,3 +42,86 @@ def gs_estimate(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     trk_est = np.roll(trk_est, 1)
 
     return pd.Series(gs_est), pd.Series(trk_est)
+
+# ----- Layers -----
+
+layers = ['troposphere',
+          'tropopause',
+          'stratosphere1',
+          'stratosphere2',
+          'stratopause',
+          'mesosphere1',
+          'mesosphere2',
+          'mesopause']
+
+# Base heights [m]
+hb = [0.,
+      11000.,
+      20000.,
+      32000,
+      47000,
+      51000,
+      71000.,
+      84852.]
+
+# Temperature lapse rate [K/m]
+a = [-0.0065,
+     0.,
+     0.001,
+     0.0028,
+     0.,
+     -0.0028,
+     -0.002]
+
+# Base values
+Tb = 288.15     # [K]
+pb = 101325.    # [Pa]
+rhob = 1.225    # [kg/m3]
+
+R = 287.05287   # [J/kg K]
+g = 9.80665     # [m/s2]
+gamma = 1.4     # [-]
+
+def isa(df: pd.DataFrame) -> tuple[float|np.ndarray]:
+    """
+    International Standard Atmosphere (ISA)
+
+    Parameters:
+        height (float|np.ndarray): Height(s) in meters.
+    
+    Returns:
+        tuple: Temperature (K), Pressure (Pa), Density (kg/m3)
+    """
+    # Convert to [m]
+    altitude = np.array(df.altitude)*0.3048
+
+    # Start values
+    T0 = np.ones(len(df))*Tb
+    p0 = np.ones(len(df))*pb
+    rho0 = np.ones(len(df))*rhob
+
+    for i, h0 in enumerate(hb):
+        # Reached the mesopause
+        if h0 == hb[-1]:
+            return T0, p0, rho0
+        
+        # Heigth delta
+        dh = np.minimum(altitude - h0, hb[i + 1] - h0)
+        
+        # Parameters
+        T1 = np.where(dh > 0, T0 + a[i]*dh, T0)
+        if np.abs(a[i]) > 0.:
+            gaR = g/(a[i]*R)
+            p1 = np.where(dh > 0, p0*(np.power(T1/T0, -gaR)), p0)
+            rho1 = np.where(dh > 0, rho0*(np.power(T1/T0, -gaR - 1)), rho0)
+        else:
+            egRT = np.exp((-g/(R*T0))*dh)
+            p1 = np.where(dh > 0, p0*egRT, p0)
+            rho1 = np.where(dh > 0, rho0*egRT, rho0)
+        
+        # Update 0 values
+        T0 = T1
+        p0 = p1
+        rho0 = rho1
+
+print(isa(pd.DataFrame({'altitude': [3000.1464]})))
