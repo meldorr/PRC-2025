@@ -1,6 +1,49 @@
 import pandas as pd
 import numpy as np
 from geo import qdrdist_matrix
+import openap
+
+def aerodynamic_properties(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+    """
+    Get relevant areodynamic properties
+    Args:
+        df (DataFrame): data with typecode
+    Returns:
+        surface (pd.Series): wing surface area [m2]
+        cd0 (pd.Series): zero-lift drag coefficient
+        k (pd.Series): lift-induced drag factor
+    """
+
+    # Get correct column name
+    type_col = 'typecode' if 'typecode' in df.columns else 'aircraft_type'
+
+    # DataFrame with multiple type codes
+    if len(df[type_col].unique()) > 1:
+        # Collect relevant parameters
+        surfaces = dict()
+        cd0s = dict()
+        ks = dict()
+        for typecode in openap.prop.available_aircraft():
+            ac = openap.prop.aircraft(typecode)
+            surfaces[typecode.upper()] = ac.get('wing').get('area')
+            if 'drag' in ac.keys():
+                cd0s[typecode.upper()] = ac.get('drag').get('cd0')
+                ks[typecode.upper()] = ac.get('drag').get('k')
+        
+        # Map to DataFrame
+        surface = df[type_col].map(surfaces)
+        cd0 = df[type_col].map(cd0s)
+        k = df[type_col].map(ks)
+    # DataFrame with just one type code
+    else:
+        ac = openap.prop.aircraft(df[type_col].iloc[0])
+
+        surface = [ac.get('wing').get('area')]*len(df)
+        cd0 = [ac.get('drag').get('cd0') if 'drag' in ac.keys() else np.nan]*len(df)
+        k = [ac.get('drag').get('k') if 'drag' in ac.keys() else np.nan]*len(df)
+    
+    return pd.Series(surface), pd.Series(cd0), pd.Series(k)
+
 
 def gs_estimate(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     """
