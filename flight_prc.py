@@ -102,9 +102,9 @@ class FlightSegment():
         self.fuel_consumed_reading = fuel_consumed_reading
         self.start_time = pd.to_datetime(fuel_consumed_reading['start'])
         self.end_time = pd.to_datetime(fuel_consumed_reading['end'])
-        self.fuel_consumed = fuel_consumed_reading['fuel_kg']
-        self.duration = (self.end_time - self.start_time).dt.total_seconds()
-        self.average_fuel_flow = self.fuel_consumed / self.duration if self.duration > 0 else 0
+        # self.fuel_consumed = fuel_consumed_reading['fuel_kg']
+        self.duration = (self.end_time - self.start_time).total_seconds()
+        # self.average_fuel_flow = self.fuel_consumed / self.duration if self.duration > 0 else 0
         self.flight = FlightDataProcessor(f"{flight_folder}{fuel_consumed_reading['flight_id']}.parquet")
         self.fuel_consumed = None
         self.airport_info = None
@@ -116,4 +116,14 @@ class FlightSegment():
 
     def check_data_completeness(self) -> pd.DataFrame:
         # return DataFrame with missing data summary for the flight segment
+        pass
+
+    def extract_segment_data(self, processed: bool = True) -> pd.DataFrame:
+        if processed:
+            # use self.flight.processed_df
+            pass
+        else:
+            # use self.flight.flight_df
+            pass
+        # return DataFrame with data for the flight segment
         pass
