@@ -82,12 +82,12 @@ R = 287.05287   # [J/kg K]
 g = 9.80665     # [m/s2]
 gamma = 1.4     # [-]
 
-def isa(df: pd.DataFrame) -> tuple[float|np.ndarray]:
+def isa(df: pd.DataFrame) -> tuple[pd.Series, pd.Series, pd.Series]:
     """
     International Standard Atmosphere (ISA)
 
     Parameters:
-        height (float|np.ndarray): Height(s) in meters.
+        df (DataFrame): flight data with altitude [ft]
     
     Returns:
         tuple: Temperature (K), Pressure (Pa), Density (kg/m3)
@@ -103,7 +103,7 @@ def isa(df: pd.DataFrame) -> tuple[float|np.ndarray]:
     for i, h0 in enumerate(hb):
         # Reached the mesopause
         if h0 == hb[-1]:
-            return T0, p0, rho0
+            return pd.Series(T0), pd.Series(p0), pd.Series(rho0)
         
         # Heigth delta
         dh = np.minimum(altitude - h0, hb[i + 1] - h0)
