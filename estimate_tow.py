@@ -41,23 +41,38 @@ printt = False
 plot = True
 test = True
 
-median_tas = True
+# median_tas = True
 
-df_new = pd.read_parquet("processed_fuel_train.parquet").assign(
+df_new = pd.read_csv("processed_fuel_train.csv").assign(
     ac=lambda x: x.aircraft_type.str.lower()
 )
+# acs = df_new.aircraft_type.unique().tolist()
 df_new["ac"] = df_new["ac"].astype("category")
-df_real = pd.read_parquet("tow12025_gs11.parquet").assign(
+df_real = pd.read_csv("tow12025_gs11.csv").assign(
     ac=lambda x: x.aircraft_type.str.lower()
 )
 df_real["ac"] = df_real["ac"].astype("category")
+# df_real = df_real.query(f"aircraft_type in @acs")
+# df_real["acin"] = df_real.aircraft_type.apply(lambda x: x in acs)
+# df_real = df_real.query("acin").drop(columns=["acin"])
 
+# ac_dict = (
+#     df_new[["ac"]]
+#     .drop_duplicates()
+#     .reset_index(drop=True)
+#     .reset_index()
+#     .set_index("ac")
+#     .to_dict()
+# )
+
+# df_real["ac"] = df_real.aircraft_type.str.lower().apply(lambda x: ac_dict["index"][x])
+# df_new["ac"] = df_new.aircraft_type.str.lower().apply(lambda x: ac_dict["index"][x])
 # %%
 results_err = []
 results_all = []
 coefs_dict = []
 # for dim, file in product(["2d", "3d_tas", "3d_temp", "4d"], files):
-for dim in ["3d_tas", "4d"]:
+for dim in ["3d_tas"]:
     # for dim in ["2d"]:
     ac = "all"
     print(dim)
@@ -65,11 +80,13 @@ for dim in ["3d_tas", "4d"]:
     dataset_real = df_real
 
     if dim == "3d_tas":
-        X_real = dataset_real[["ac", "median_altitude", "distance", "mean_cruise_tas"]]
-        if median_tas:
-            X_real = dataset_real[
-                ["ac", "median_altitude", "distance", "median_groundspeed"]
-            ]
+        X_real = dataset_real[
+            ["ac", "median_altitude", "distance", "median_groundspeed"]
+        ]
+        # if median_tas:
+        #     X_real = dataset_real[
+        #         ["ac", "median_altitude", "distance", "median_groundspeed"]
+        # ]
     elif dim == "4d":
         X_real = dataset_real[
             [
@@ -80,16 +97,16 @@ for dim in ["3d_tas", "4d"]:
                 "median_temperature",
             ]
         ]
-        if median_tas:
-            X_real = dataset_real[
-                [
-                    "ac",
-                    "median_altitude",
-                    "distance",
-                    "median_groundspeed",
-                    "median_temperature",
-                ]
-            ]
+        # if median_tas:
+        #     X_real = dataset_real[
+        #         [
+        #             "ac",
+        #             "median_altitude",
+        #             "distance",
+        #             "median_groundspeed",
+        #             "median_temperature",
+        #         ]
+        #     ]
 
     y_real = dataset_real[["tow"]].values
     X_train, X_test, y_train, y_test = train_test_split(

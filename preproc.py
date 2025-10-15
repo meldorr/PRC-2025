@@ -42,8 +42,8 @@ def estimate_mass(f):
             {
                 "ac": df.typecode.str.lower().iloc[0],
                 "alt": df.altitude.median(),
-                "gs": df.groundspeed.median(),
                 "dist": df.distance_km.max(),
+                "gs": df.groundspeed.median(),
             }
         ]
     )
@@ -97,7 +97,7 @@ def save_fligths_rank(f):
 # %%
 rank = True
 rank = False
-files = glob.glob("flights_train/prc7*.parquet")
+files = glob.glob("flights_train/*.parquet")
 if rank:
     files = glob.glob("flights_rank/*.parquet")
 for i in range(1, 2 + len(files) // 2000):
@@ -119,7 +119,7 @@ for i in range(1, 2 + len(files) // 2000):
             .pipe(get_mach_cas)
             .pipe(est_ff)
             .pipe(save_fligths_rank)
-            .eval(6, desc="")
+            .eval(6, desc=f"{i}")
         )
 
     else:
@@ -133,7 +133,7 @@ for i in range(1, 2 + len(files) // 2000):
             .pipe(get_mach_cas)
             .pipe(est_ff)
             .pipe(save_fligths)
-            .eval(6, desc="")
+            .eval(6, desc=f"{i}")
         )
 
 # %%

@@ -151,7 +151,7 @@ def main(rank=True, n_jobs=8):
         out_file = "newprc_fuel_rank.parquet"
     else:
         fuel = pd.read_parquet("fuel_train_updated.parquet")
-        files = glob.glob("flights_train_updated/prc7*.parquet")
+        files = glob.glob("flights_train_updated/*.parquet")
         out_file = "newprc7_fuel_train.parquet"
 
     fids = [f.split("/")[-1].split(".")[0] for f in files]
@@ -171,7 +171,7 @@ def main(rank=True, n_jobs=8):
 
 
 if __name__ == "__main__":
-    main(rank=True, n_jobs=8)
+    main(rank=False, n_jobs=8)
 
 # %%
 # %%
