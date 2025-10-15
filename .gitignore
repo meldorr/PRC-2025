@@ -2,4 +2,5 @@ flights_rank/
 flights_train/
 flights_rank_updated/
 flights_train_updated/
-*.parquet
+tow*.parquet
+dff*
