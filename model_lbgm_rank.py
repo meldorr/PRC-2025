@@ -166,8 +166,8 @@ model.fit(
     y_train,
     categorical_feature=ct_features,
 )
-
-model = joblib.load("lgbm_ff_estim.pkl")
+## uncommment to use test/train model
+model = joblib.load("lgbm_ff_estim.pkl")  # uncommment to use test/train model
 preds = model.predict(X_test.drop(columns=["idx"]), categorical_feature=ct_features)
 print(preds)
 X_test = X_test.assign(fuel_true=y_test, fuel_pred=abs(preds))

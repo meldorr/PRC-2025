@@ -298,7 +298,7 @@ ax.text(
     bbox=dict(facecolor="white", edgecolor="none", alpha=0.7, boxstyle="round,pad=0.2"),
 )
 plt.legend()
-
+plt.savefig("ff.png")
 # %%
 
 bins = 20
@@ -374,4 +374,5 @@ ax.text(
     bbox=dict(facecolor="white", edgecolor="none", alpha=0.7, boxstyle="round,pad=0.2"),
 )
 plt.legend()
+plt.savefig("fuel.png")
 # %%
