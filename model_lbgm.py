@@ -140,22 +140,20 @@ for i in range(1):
         # random_state=42,
     )
 
-    X_train = X_train.query(f"ff_kgs<10")
+    X_train = X_train.query(f"ff_kgs<8")
     X_train = X_train.drop(columns=["idx", "fuel_kg", "ff_kgs"])
     X_test = X_test.drop(columns=["fuel_kg", "ff_kgs"])
     y_train = y_train[X_train.index]
     column_indices = [X_train.columns.get_loc(col) for col in ct_features]
 
     model = lgbreg(
-        # reg_alpha=0.17,
-        # reg_lambda=0.03,
-        # # random_state={i},
-        num_leaves=215,
-        learning_rate=0.08,
-        n_estimators=800,
-        # colsample_bytree=0.5,
-        # importance_type="gain",
-        # force_col_wise=True,
+        n_estimators=5000,
+        learning_rate=0.01,
+        subsample=0.8,
+        colsample_bytree=0.8,
+        reg_alpha=0.1,  # L1 regularization
+        reg_lambda=0.5,  # L2 regularization
+        random_state=42,
         n_jobs=6,
     )
     # train the model

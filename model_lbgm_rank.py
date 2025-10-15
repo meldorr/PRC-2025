@@ -188,6 +188,6 @@ df_out.to_parquet(
     f"prc-2025-resourceful-quiver/resourceful-quiver_v{int(np.max(l)+1)}.parquet",
     index=False,
 )
-# %% mc cp prc-2025-resourceful-quiver/resourceful-quiver_v1.parquet opensky/prc-2025-resourceful-quiver/
+# %% mc cp prc-2025-resourceful-quiver/resourceful-quiver_v3.parquet opensky/prc-2025-resourceful-quiver/
 
 # %%
