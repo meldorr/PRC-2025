@@ -3,6 +3,68 @@ import numpy as np
 from geo import qdrdist_matrix
 import openap
 
+"""
+This file contains the following functions:
+- aerodynamic_properties    :   Get relevant areodynamic properties
+- engine_properties         :   Get relevant engine properties
+- gs_estimate               :   Estimate the ground speed and track angle based on position change
+- isa                       :   International Standard Atmosphere (ISA)
+- gs_to_tas                 :   Convert ground speed to true airspeed
+- tas_to_mach               :   Convert true airspeed to Mach number
+- mach_to_tas               :   Convert Mach number to true airspeed
+- drag_estimate             :   Estimate drag
+- work_done                 :   Compute the work done for the data points in the input DataFrame
+"""
+
+
+#
+# Some constants
+#
+
+
+layers = ['troposphere',
+          'tropopause',
+          'stratosphere1',
+          'stratosphere2',
+          'stratopause',
+          'mesosphere1',
+          'mesosphere2',
+          'mesopause']
+
+# Base heights [m]
+hb = [0.,
+      11000.,
+      20000.,
+      32000,
+      47000,
+      51000,
+      71000.,
+      84852.]
+
+# Temperature lapse rate [K/m]
+a = [-0.0065,
+     0.,
+     0.001,
+     0.0028,
+     0.,
+     -0.0028,
+     -0.002]
+
+# Base values
+Tb = 288.15     # [K]
+pb = 101325.    # [Pa]
+rhob = 1.225    # [kg/m3]
+
+R = 287.05287   # [J/kg K]
+g = 9.80665     # [m/s2]
+gamma = 1.4     # [-]
+
+
+#
+# Functions
+#
+
+
 def aerodynamic_properties(df: pd.DataFrame) -> tuple[pd.Series, pd.Series, pd.Series]:
     """
     Get relevant areodynamic properties
@@ -120,45 +182,6 @@ def gs_estimate(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
 
     return pd.Series(gs_est), pd.Series(trk_est)
 
-# ----- Layers -----
-
-layers = ['troposphere',
-          'tropopause',
-          'stratosphere1',
-          'stratosphere2',
-          'stratopause',
-          'mesosphere1',
-          'mesosphere2',
-          'mesopause']
-
-# Base heights [m]
-hb = [0.,
-      11000.,
-      20000.,
-      32000,
-      47000,
-      51000,
-      71000.,
-      84852.]
-
-# Temperature lapse rate [K/m]
-a = [-0.0065,
-     0.,
-     0.001,
-     0.0028,
-     0.,
-     -0.0028,
-     -0.002]
-
-# Base values
-Tb = 288.15     # [K]
-pb = 101325.    # [Pa]
-rhob = 1.225    # [kg/m3]
-
-R = 287.05287   # [J/kg K]
-g = 9.80665     # [m/s2]
-gamma = 1.4     # [-]
-
 def isa(df: pd.DataFrame, deltaT: float = 0.) -> tuple[pd.Series, pd.Series, pd.Series]:
     """
     International Standard Atmosphere (ISA)
@@ -239,7 +262,6 @@ def mach_to_tas(df: pd.DataFrame) -> pd.Series:
     c = np.sqrt(gamma * R * df.temperature)
     tas = np.array(df.mach)*c
     return pd.Series(tas)
-
 
 def drag_estimate(df: pd.DataFrame) -> pd.Series:
     """
