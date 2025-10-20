@@ -161,11 +161,11 @@ model = lgbreg(
     n_jobs=6,
 )
 # train the model
-model.fit(
-    X_train,
-    y_train,
-    categorical_feature=ct_features,
-)
+# model.fit(
+#     X_train,
+#     y_train,
+#     categorical_feature=ct_features,
+# )
 ## uncommment to use test/train model
 model = joblib.load("lgbm_ff_estim.pkl")  # uncommment to use test/train model
 preds = model.predict(X_test.drop(columns=["idx"]), categorical_feature=ct_features)
@@ -188,6 +188,7 @@ df_out.to_parquet(
     f"prc-2025-resourceful-quiver/resourceful-quiver_v{int(np.max(l)+1)}.parquet",
     index=False,
 )
-# %% mc cp prc-2025-resourceful-quiver/resourceful-quiver_v3.parquet opensky/prc-2025-resourceful-quiver/
+# %% mc cp prc-2025-resourceful-quiver/resourceful-quiver_v7.parquet opensky/prc-2025-resourceful-quiver/
 
 # %%
+#  mc cp -r opensky/prc-2025-resourceful-quiver/ ../

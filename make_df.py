@@ -89,9 +89,7 @@ def process_fid(fid, fuel, rank):
             "typecode": flight.typecode.values[0],
             "source": flight.source.values[0],
             "full_flight_dist_": flight_dist,
-            "tow_est_kg": (
-                flight.tow_est_kg.values[0] if not rank else flight.tow_est_kg.mean()
-            ),
+            "tow_est_kg": flight.tow_est_kg.values[0],
         }
 
         if len(flight1) < 1:
@@ -171,7 +169,7 @@ def main(rank=True, n_jobs=8):
 
 
 if __name__ == "__main__":
-    main(rank=False, n_jobs=8)
+    main(rank=False, n_jobs=6)
 
 # %%
 # %%
