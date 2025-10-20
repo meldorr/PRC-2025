@@ -257,3 +257,32 @@ def drag_estimate(df: pd.DataFrame) -> pd.Series:
     D = CD * 0.5 * df.density * df.TAS*df.TAS * df.wing_surface
 
     return pd.Series(D)
+
+def work_done(df: pd.DataFrame) -> float:
+    """
+    Compute the work done for the data points in the input DataFrame
+    Args:
+        df (DataFrame): flight data with drag [N], latitude [deg] and longitude [deg]
+    Returns:
+        W (float): work done [Nm]
+    """
+    # Sort in chronological order
+    df.sort_values(by='timestamp', inplace=True)
+
+    # Point 0
+    t0 = np.array(df['timestamp'])
+    lat0 = np.array(df['latitude'])
+    lon0 = np.array(df['longitude'])
+    # Point 1
+    t1 = np.roll(df['timestamp'], -1)
+    lat1 = np.roll(df['latitude'], -1)
+    lon1 = np.roll(df['longitude'], -1)
+
+    # Calculate tracks and distances
+    trk, d = qdrdist_matrix(lat0, lon0, lat1, lon1)
+
+    # Work done
+    W = d*np.array(df.drag)
+    W = np.sum(W[:-1])
+
+    return W
