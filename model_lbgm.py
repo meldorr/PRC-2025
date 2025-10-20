@@ -567,3 +567,58 @@ for ac in df.typecode.unique():
 # %%
 df3 = pd.DataFrame().from_dict(l)
 # %%
+flist = pd.read_parquet("flightlist_train.parquet")[
+    [
+        "flight_date",
+        "aircraft_type",
+        "takeoff",
+        "landed",
+        "origin_icao",
+        "destination_icao",
+        "flight_id",
+    ]
+]
+flight = pd.read_parquet("newprc7_fuel_train.parquet").rename(
+    columns={"fid": "flight_id"}
+)
+fuel = pd.read_parquet("fuel_train_updated.parquet")
+fuel = fuel.merge(flight)
+dff = pd.merge(fuel, flist, on="flight_id", how="inner")
+ac_tows = pd.read_csv("ac_tows.csv")
+dff = dff.merge(
+    ac_tows,
+    left_on="aircraft_type",
+    right_on="ac",
+    how="left",
+)
+dff = dff.assign(tow_pr=lambda x: x.tow_est_kg / x.m_tow)
+import seaborn as sns
+
+g = sns.catplot(
+    data=dff,
+    kind="bar",
+    x="aircraft_type",
+    y="tow_pr",
+    # hue="aircraft_type",
+    palette="tab10",
+    alpha=0.6,
+    height=4,
+    aspect=1.5,
+)
+
+g.despine(left=True)
+# g.set_axis_labels("", "TOW, %MTOW", rotation=0, ha = 'left')
+
+# g.ax.yaxis.set_label_coords(-0.05, 1.09)
+# g.ax.set_ylim(np.percentile(df[pl],1), np.percentile(df[pl],99))
+g.set_xticklabels(dff["aircraft_type"].unique(), rotation=45, ha="right", fontsize=10)
+
+# if pl != "tow_ratio":
+#     g._legend.remove()
+# else:
+# g._legend.set_title("")
+
+
+g.set_axis_labels("", "num of flights")
+ax = g.ax
+# %%

@@ -283,7 +283,7 @@ def estimate_mass_24_chgpt(f):
         if mass > 1.2 * m_tow or mass == np.nan:
             mass = 0.99 * m_tow
         elif mass < 0.9 * oew:
-            mass = 1.1 * oew
+            mass = 1.15 * oew
         elif mass == np.nan:
             mass = 0.85 * m_tow
 
