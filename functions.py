@@ -159,12 +159,13 @@ R = 287.05287   # [J/kg K]
 g = 9.80665     # [m/s2]
 gamma = 1.4     # [-]
 
-def isa(df: pd.DataFrame) -> tuple[pd.Series, pd.Series, pd.Series]:
+def isa(df: pd.DataFrame, deltaT: float = 0.) -> tuple[pd.Series, pd.Series, pd.Series]:
     """
     International Standard Atmosphere (ISA)
 
     Parameters:
         df (DataFrame): flight data with altitude [ft]
+        deltaT (float): base temperature shift [deg K or deg C]
     
     Returns:
         tuple: Temperature (K), Pressure (Pa), Density (kg/m3)
@@ -173,7 +174,7 @@ def isa(df: pd.DataFrame) -> tuple[pd.Series, pd.Series, pd.Series]:
     altitude = np.array(df.altitude)*0.3048
 
     # Start values
-    T0 = np.ones(len(df))*Tb
+    T0 = np.ones(len(df))*(Tb + deltaT)
     p0 = np.ones(len(df))*pb
     rho0 = np.ones(len(df))*rhob
 
@@ -200,3 +201,59 @@ def isa(df: pd.DataFrame) -> tuple[pd.Series, pd.Series, pd.Series]:
         T0 = T1
         p0 = p1
         rho0 = rho1
+
+def gs_to_tas(df: pd.DataFrame) -> pd.Series:
+    """
+    Convert ground speed to true airspeed
+    Args:
+        df (DataFrame): flight data with track [deg], ground speed [m/s], u- [m/s] and v wind [m/s]
+    Returns:
+        tas (Series): true airspeed [m/s]
+    """
+    gs_u = -np.array(df.groundspeed) * np.sin(np.deg2rad(df.track))
+    gs_v = -np.array(df.groundspeed) * np.cos(np.deg2rad(df.track))
+
+    tas = np.sqrt(np.power(gs_u - df.u, 2), np.power(gs_v - df.v, 2))
+    return pd.Series(tas)
+
+def tas_to_mach(df: pd.DataFrame) -> pd.Series:
+    """
+    Convert true airspeed to Mach number
+    Args:
+        df (DataFrame): flight data with true airspeed [m/s] and temperature [K]
+    Returns:
+        mach (Series): Mach number [-]
+    """
+    c = np.sqrt(gamma * R * df.temperature)
+    mach = np.array(df.TAS) / c
+    return pd.Series(mach)
+
+def mach_to_tas(df: pd.DataFrame) -> pd.Series:
+    """
+    Convert Mach number to true airspeed
+    Args:
+        df (DataFrame): flight data with Mach number [-] and temperature [K]
+    Returns:
+        tas (Series): true airspeed [m/s]
+    """
+    c = np.sqrt(gamma * R * df.temperature)
+    tas = np.array(df.mach)*c
+    return pd.Series(tas)
+
+
+def drag_estimate(df: pd.DataFrame) -> pd.Series:
+    """
+    Estimate drag
+    Args:
+        df (DataFrame): flight data with mass, density, TAS, wing_surface, cd0, k
+    Returns:
+        D (Series): drag estimation
+    """
+
+    CL = 2*df.mass*g/(df.density * df.TAS*df.TAS * df.wing_surface)
+
+    CD = df.cd0 + df.k * CL*CL
+
+    D = CD * 0.5 * df.density * df.TAS*df.TAS * df.wing_surface
+
+    return pd.Series(D)
