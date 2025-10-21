@@ -74,7 +74,7 @@ def estimate_mass(f):
 
 
 def estimate_mass_24_orig(f):
-    model = joblib.load("lgbm_mass_estim_3d_tas.pkl")
+    model = joblib.load("lgbm_mass_estim_24_feat.pkl")
     df = f.data.assign(vertical_acc=lambda x: x.vertical_rate.diff() / x.ts.diff() / 60)
     ac_tows = pd.read_csv("ac_tows.csv")
     flist = pd.concat(
@@ -280,7 +280,7 @@ def estimate_mass_24_chgpt(f):
         # print(f"[ERROR] Prediction failed: {e}")
         mass = np.nan
     if m_tow != np.nan:
-        if mass > 1.2 * m_tow or mass == np.nan:
+        if mass > 1.2 * m_tow:
             mass = 0.99 * m_tow
         elif mass < 0.9 * oew:
             mass = 1.15 * oew
