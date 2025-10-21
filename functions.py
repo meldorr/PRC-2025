@@ -91,6 +91,8 @@ def aerodynamic_properties(df: pd.DataFrame) -> tuple[pd.Series, pd.Series, pd.S
             if 'drag' in ac.keys():
                 cd0s[typecode.upper()] = ac.get('drag').get('cd0')
                 ks[typecode.upper()] = ac.get('drag').get('k')
+            else:
+                print(typecode)
         
         # Map to DataFrame
         surface = df[type_col].map(surfaces)
@@ -279,6 +281,18 @@ def drag_estimate(df: pd.DataFrame) -> pd.Series:
     D = CD * 0.5 * df.density * df.TAS*df.TAS * df.wing_surface
 
     return pd.Series(D)
+
+def thrust_estimate(df: pd.DataFrame) -> pd.Series:
+    """
+    Estimate the thrust
+    Args:
+        df (DataFrame): flight data with mass [kg], true airspeed [m/s], acceleration [m/s2], drag force [N] and vertical speed [m/s]
+    Returns:
+        T (Series): thrust force [N]
+    """
+    T = df.mass*g * df.vertical_rate / df.TAS + df.mass * df.acceleration + df.drag
+
+    return pd.Series(T)
 
 def work_done(df: pd.DataFrame) -> float:
     """
