@@ -4,3 +4,13 @@ prc_fuel_burnt
 *.parquet
 prc
 *.ipynb_checkpoints
+*.npy
+*.csv
+*.h5
+__pycache__/*
+__pycache__
+*.pth
+*.bin
+.vscode/
+*.npy
+*.pyc
