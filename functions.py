@@ -305,20 +305,17 @@ def work_done(df: pd.DataFrame) -> float:
     # Sort in chronological order
     df.sort_values(by='timestamp', inplace=True)
 
-    # Point 0
-    t0 = np.array(df['timestamp'])
-    lat0 = np.array(df['latitude'])
-    lon0 = np.array(df['longitude'])
-    # Point 1
-    t1 = np.roll(df['timestamp'], -1)
-    lat1 = np.roll(df['latitude'], -1)
-    lon1 = np.roll(df['longitude'], -1)
+    # Time delta
+    dt = np.roll(df['timestamp'], -1) - np.array(df['timestamp'])
+    dt = np.array(dt, dtype=np.float64) / 1e9
+    dt[-1] = np.nan
+    dt = np.roll(dt, 1)
 
-    # Calculate tracks and distances
-    trk, d = qdrdist_matrix(lat0, lon0, lat1, lon1)
+    # Air distance
+    s = df.TAS*dt
 
     # Work done
-    W = d*np.array(df.drag)
+    W = s*np.array(df.drag)
     W = np.sum(W[:-1])
 
     return W
