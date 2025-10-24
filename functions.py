@@ -318,4 +318,4 @@ def work_done(df: pd.DataFrame) -> float:
     W = s*np.array(df.drag)
     W = np.sum(W[:-1])
 
-    return W
+    return float(W)

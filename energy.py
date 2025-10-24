@@ -170,6 +170,21 @@ class Energy:
             rho0 = rho1
     
     @staticmethod
+    def gs_to_tas(df: pd.DataFrame) -> pd.Series:
+        """
+        Convert ground speed to true airspeed
+        Args:
+            df (DataFrame): flight data with track [deg], ground speed [m/s], u- [m/s] and v wind [m/s]
+        Returns:
+            tas (Series): true airspeed [m/s]
+        """
+        gs_u = -np.array(df.groundspeed) * np.sin(np.deg2rad(df.track))
+        gs_v = -np.array(df.groundspeed) * np.cos(np.deg2rad(df.track))
+
+        tas = np.sqrt(np.power(gs_u - df.u, 2), np.power(gs_v - df.v, 2))
+        return pd.Series(tas)
+    
+    @staticmethod
     def drag_estimate(df: pd.DataFrame) -> pd.Series:
         """
         Estimate drag
@@ -209,7 +224,7 @@ class Energy:
             W (float): work done [Nm]
         """
         # Sort in chronological order
-        df.sort_values(by='timestamp', inplace=True)
+        df = df.sort_values(by='timestamp')
 
         # Time delta
         dt = np.roll(df['timestamp'], -1) - np.array(df['timestamp'])
@@ -224,4 +239,4 @@ class Energy:
         W = s*np.array(df.drag)
         W = np.sum(W[:-1])
 
-        return W
+        return float(W)
