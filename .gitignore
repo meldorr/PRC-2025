@@ -1,7 +1,10 @@
-*zip
-data/flight_train
-data/*parquet
-prc_fuel_burnt
-.DS_Store
-*.parquet
+# *zip
+# data/flight_train
+# data/*parquet
+# prc_fuel_burnt
+# .DS_Store
+# *.parquet
+data/
 figures/
+.vscode/
+**/__pycache__
