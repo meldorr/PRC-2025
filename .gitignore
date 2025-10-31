@@ -14,3 +14,5 @@ __pycache__
 .vscode/
 *.npy
 *.pyc
+X.npy
+Y.npy
