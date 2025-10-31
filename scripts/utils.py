@@ -200,6 +200,9 @@ def interp_lla(flight: Flight, proj=None) -> Flight:
 def get_wind(flight, meteo_grid):
     return Flight(meteo_grid.interpolate(flight.data))
 
+def get_wind_df(df, meteo_grid):
+    return meteo_grid.interpolate(df)
+
 def save_flight_rank(flight):
     flight.to_parquet(data_dir / f'flight_rank_preproc/{flight.flight_id}.parquet')
     return flight

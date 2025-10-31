@@ -243,20 +243,25 @@ def proc_train(batchsize=100, num_thread=6):
     flight_list = utils.flight_list_train.sort_values(by='takeoff')
     total = len(flight_list)
     num_loops = np.ceil(total / batchsize).astype(int)
-    for i in range(num_loops):
+    for i in tqdm(range(num_loops)):
         start = i * batchsize
         end = (i + 1) * batchsize if i != num_loops - 1 else total
         
         fid_batch = flight_list.flight_id.iloc[start: end]
         t = Traffic(pd.concat([utils.get_fdf(fid, utils.FlightSet.TRAIN) for fid in fid_batch]))
-        (
+        data = (
             t
             .pipe(utils.add_airport)
             .pipe(utils.interp_lla)
             .pipe(utils.estimate_missing_acars_cluster)
             .filter(altitude=(9), latitude=(11), longitude=(11))
             .resample('1s', projection='lcc')
-            .pipe(utils.get_wind, meteo_grid)
+            .eval(num_thread, f"processing from {start} to {end} before meteo data")
+        ).data
+        
+        t = (
+            Traffic(utils.get_wind_df(data, meteo_grid))
+            # .pipe(utils.get_wind, meteo_grid)
             .pipe(utils.compute_tas)
             .pipe(ts)
             .pipe(est_dist)
@@ -264,7 +269,7 @@ def proc_train(batchsize=100, num_thread=6):
             .pipe(estimate_mass_24_chgpt)
             .pipe(est_ff)
             .pipe(utils.save_flight_train)
-            .eval(num_thread, f"processing from {start} to {end} ...")
+            .eval(num_thread, f"processing from {start} to {end} after meteo data")
         )
 
 def proc_rank():
@@ -273,7 +278,7 @@ def proc_rank():
 def main(args):
     batchsize = args.batchsize
     threads = args.threads
-    proc_train(batchsize=batchsize, num_thremodel_dirad=threads)
+    proc_train(batchsize=batchsize, num_thread=threads)
     # proc_rank()
 
 if __name__== "__main__":
