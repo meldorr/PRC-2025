@@ -23,7 +23,7 @@ rank_ok_mask = utils.get_ok_mask(outlier_rank.flight_id, utils.flight_list_rank)
 def ts(f):
     f.data = (
         f.data.sort_values(by="timestamp")
-        .assign(ts=(f.data.timestamp - f.data.timestamp.iloc[0]).dt.total_seconds)
+        .assign(ts=(f.data.timestamp - f.data.timestamp.iloc[0]).dt.total_seconds())
         .drop_duplicates(subset=["ts"])
     )
     return f
@@ -226,6 +226,25 @@ def est_ff(f):
     # return f.assign(ff_kgs_est=ff, thrust_est = T, mass_est=mass)
     return f.assign(ff_kgs_est=ff, mass_est=mass)
 
+def compute_tas(flight: Flight) -> pd.DataFrame:
+    f_df = flight.data
+    vg = f_df.groundspeed * openap.aero.kts
+    dt = f_df.timestamp.diff().dt.total_seconds()
+    vgx = vg * np.sin(np.radians(f_df.track))
+    vgy = vg * np.cos(np.radians(f_df.track))
+    vax = vgx - f_df.u_component_of_wind
+    vay = vgy - f_df.v_component_of_wind
+    va = np.sqrt((vax**2 + vay**2))
+    compute_tas = va / openap.aero.kts
+    airdist = compute_tas * dt * openap.aero.kts
+    # f_df.loc[f_df.TAS.isna(), 'TAS'] = compute_tas[f_df.TAS.isna()] # this does not work after resampling
+    f_df = f_df.assign(
+        airdist=airdist.cumsum() / 1000,
+        TAS=compute_tas # we just assign all TAS to computed TAS, given that ACARS data is sparse anyway
+    )
+    del vg, dt, vgx, vgy, vax, vay, va, compute_tas, airdist
+
+    return Flight(f_df)
 
 def proc_train(batchsize=100, num_thread=6, flight_list=None):
     if flight_list is None:
@@ -238,7 +257,7 @@ def proc_train(batchsize=100, num_thread=6, flight_list=None):
         
         fid_batch = flight_list.flight_id.iloc[start: end]
         t = Traffic(pd.concat([utils.get_fdf(fid, utils.FlightSet.TRAIN) for fid in fid_batch]))
-        data = (
+        t = (
             t
             .pipe(utils.add_airport)
             .pipe(utils.interp_lla)
@@ -247,20 +266,15 @@ def proc_train(batchsize=100, num_thread=6, flight_list=None):
             .pipe(utils.interp_lla)
             .filter(altitude=(9), latitude=(11), longitude=(11))
             .resample('1s', projection='lcc')
-            .eval(num_thread, f"processing from {start} to {end} before meteo data")
-        ).data
-        
-        t = (
-            Traffic(utils.get_wind_df(data, meteo_grid))
-            # .pipe(utils.get_wind, meteo_grid)
-            .pipe(utils.compute_tas)
+            .pipe(utils.get_wind, meteo_grid)
+            .pipe(compute_tas)
             .pipe(ts)
             .pipe(est_dist)
             .pipe(get_mach_cas)
             .pipe(estimate_mass_24_chgpt)
             .pipe(est_ff)
             .pipe(utils.save_flight_train)
-            .eval(num_thread, f"processing from {start} to {end} after meteo data")
+            .eval(num_thread, f"processing from {start} to {end}")
         )
 
 def proc_rank(batchsize=100, num_thread=6, flight_list=None):
@@ -274,7 +288,7 @@ def proc_rank(batchsize=100, num_thread=6, flight_list=None):
         
         fid_batch = flight_list.flight_id.iloc[start: end]
         t = Traffic(pd.concat([utils.get_fdf(fid, utils.FlightSet.RANK) for fid in fid_batch]))
-        data = (
+        t = (
             t
             .pipe(utils.add_airport)
             .pipe(utils.interp_lla)
@@ -283,20 +297,15 @@ def proc_rank(batchsize=100, num_thread=6, flight_list=None):
             .pipe(utils.interp_lla)
             .filter(altitude=(9), latitude=(11), longitude=(11))
             .resample('1s', projection='lcc')
-            .eval(num_thread, f"processing from {start} to {end} before meteo data")
-        ).data
-        
-        t = (
-            Traffic(utils.get_wind_df(data, meteo_grid))
-            # .pipe(utils.get_wind, meteo_grid)
-            .pipe(utils.compute_tas)
+            .pipe(utils.get_wind, meteo_grid)
+            .pipe(compute_tas)
             .pipe(ts)
             .pipe(est_dist)
             .pipe(get_mach_cas)
             .pipe(estimate_mass_24_chgpt)
             .pipe(est_ff)
             .pipe(utils.save_flight_rank)
-            .eval(num_thread, f"processing from {start} to {end} after meteo data")
+            .eval(num_thread, f"processing from {start} to {end}")
         )
 
 

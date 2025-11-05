@@ -269,24 +269,3 @@ def estimate_missing_acars_cluster(flight, include_airport=True):
         df.loc[idx,'track'] = compute_track
         df.loc[idx,'vertical_rate'] = compute_vs
     return Flight(df)
-
-
-def compute_tas(flight: Flight) -> pd.DataFrame:
-    f_df = flight.data
-    vg = f_df.groundspeed * oap.aero.kts
-    dt = f_df.timestamp.diff().dt.total_seconds() # type: ignore
-    vgx = vg * np.sin(np.radians(f_df.track))
-    vgy = vg * np.cos(np.radians(f_df.track))
-    vax = vgx - f_df.u_component_of_wind
-    vay = vgy - f_df.v_component_of_wind
-    va = np.sqrt((vax**2 + vay**2))
-    compute_tas = va / oap.aero.kts
-    airdist = compute_tas * dt * oap.aero.kts
-    f_df.loc[f_df.TAS.isna(), 'TAS'] = compute_tas[f_df.TAS.isna()]
-    f_df = f_df.assign(
-        airdist=airdist.cumsum() / 1000,
-    )
-    del vg, dt, vgx, vgy, vax, vay, va, compute_tas, airdist
-    # f_df = f_df.assign(distance=f_df.airdist_max)
-
-    return Flight(f_df)

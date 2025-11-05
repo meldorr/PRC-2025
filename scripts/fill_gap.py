@@ -13,15 +13,7 @@ def fill_gap(gap, df_flight, phase_beginning, phase_end, max_altitude):
     )
 
     if phase_beginning ==  phase_end:
-        to_be_inserted["altitude"] = np.linspace(
-            gap.altitude.iloc[0], gap.altitude.iloc[-1], num=time_gap_minutes
-        )
-        to_be_inserted["timestamp"] = pd.date_range(
-            start=gap.timestamp.iloc[0] + pd.Timedelta(minutes=1),
-            periods=time_gap_minutes,
-            freq='min'
-        )
-        to_be_inserted["vertical_rate"] = np.ones(time_gap_minutes) * (gap.altitude.iloc[-1] - gap.altitude.iloc[0]) / time_gap_minutes
+        return None # do nothing, resampling will handle it
 
     elif phase_beginning == "ascending" and phase_end == "cruising":
         # if gap.index[0] > 0:
@@ -118,6 +110,8 @@ def fill_gap(gap, df_flight, phase_beginning, phase_end, max_altitude):
                 periods=time_gap_minutes,
                 freq='min'
             )
+    else: # do nothing when phase label is out of order (cruis, ascend), (descend, cruise) or (descend, ascend)
+        return None
     return to_be_inserted
 
 def fix_alt(flight):
@@ -163,8 +157,8 @@ def fix_alt(flight):
                 phase_end = "cruising"
         else:
             phase_end = "cruising"
-        segments_processed_tofill.append(fill_gap(gap, df, phase_beginning, phase_end, max_altitude))
-        print(to_fill)
-    print(len(segments_processed_tofill))
-    df = pd.concat([df, *segments_processed_tofill], ignore_index=True).sort_values(by='timestamp').reset_index(drop=True)
+        filled = fill_gap(gap, df, phase_beginning, phase_end, max_altitude)
+        if filled is not None:
+            segments_processed_tofill.append(fill_gap(gap, df, phase_beginning, phase_end, max_altitude))
+    df = pd.concat([df, *segments_processed_tofill], ignore_index=True).sort_values(by='timestamp').reset_index(drop=True).drop(columns=['dt'])
     return Flight(df)
