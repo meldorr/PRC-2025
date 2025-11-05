@@ -46,8 +46,8 @@ class FlightSet(Enum):
             print(f'flight {fid} not found in train and rank!!!!')
             return cls.UNKNOWN
 
-def get_ok_mask(dup, flight_list):
-    return ~flight_list.flight_id.isin(dup)
+def get_ok_mask(outlier_ids, flight_list):
+    return ~flight_list.flight_id.isin(outlier_ids)
 
 def update_airports():
     airport_data = pd.read_parquet(data_dir / 'apt.parquet')
@@ -83,8 +83,16 @@ def get_fdf(fid, flight_set: FlightSet | None =None, include_airport=False):
         .sort_values(by='timestamp')
         .reset_index(drop=True)
     )
+    
+    # drop duplicate in latitude and longitude that are not nan
     valid_mask = ~(df.latitude.notna() & df.longitude.notna() & df.duplicated(subset=['latitude', 'longitude']))
-    valid_mask = valid_mask & ((df.latitude <= 90) & (df.latitude >= -90))
+    # drop latitude that are not within (-90, 90) degrees
+    valid_mask &= ((df.latitude <= 90) & (df.latitude >= -90))
+    # drop longitude that are not with (-180, 180) degrees
+    valid_mask &= ((df.longitude >= -180) & (df.longitude <= 180))
+    
+    # drop data where ground speed that are too slow while above certain altitude, could be because of gps jamming
+    valid_mask &= ~((df.groundspeed <= 200) & (df.altitude >= 20000))
     df = df[valid_mask].reset_index(drop=True)
     if not include_airport:
         return df
@@ -193,7 +201,10 @@ def interp_lla(flight: Flight, proj=None) -> Flight:
     flight = flight.compute_xy(proj)
     xya_col = ['x', 'y', 'altitude']
     df_proj_interp = flight.data
-    df_proj_interp.loc[:,xya_col] = df_proj_interp.set_index('timestamp')[xya_col].interpolate(method='time').reset_index(drop=True).bfill().ffill()
+    try:
+        df_proj_interp.loc[:,xya_col] = df_proj_interp.set_index('timestamp')[xya_col].interpolate(method='time').reset_index(drop=True).bfill().ffill()
+    except Exception:
+        print(flight.flight_id)
     flight_interp = Flight(df_proj_interp).compute_latlon_from_xy(proj).drop(columns=['x', 'y'])
     return flight_interp
 

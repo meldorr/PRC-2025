@@ -7,6 +7,7 @@ from fastmeteo.source import ArcoEra5
 import joblib
 import openap
 from argparse import ArgumentParser
+import fill_gap
 
 import warnings
 warnings.filterwarnings('ignore')
@@ -14,17 +15,15 @@ warnings.filterwarnings('ignore')
 era5_path = "/media/zpyang/extra/meteo/era5-zarr"
 meteo_grid = ArcoEra5(local_store=era5_path)
 
-
-train_ok_mask = utils.get_ok_mask(utils.dups_train_fid, utils.flight_list_train)
-rank_ok_mask = utils.get_ok_mask(utils.dups_rank_fid, utils.flight_list_rank)
-flight_list_train_ok = utils.flight_list_train[train_ok_mask].sort_values('takeoff')
-flight_list_rank_ok = utils.flight_list_rank[rank_ok_mask].sort_values('takeoff')
-
+outlier_train = pd.read_parquet(utils.data_dir / 'outliers_fuel_window_train.parquet')
+outlier_rank = pd.read_parquet(utils.data_dir / 'outliers_fuel_window_rank.parquet')
+train_ok_mask = utils.get_ok_mask(outlier_train.flight_id, utils.flight_list_train)
+rank_ok_mask = utils.get_ok_mask(outlier_rank.flight_id, utils.flight_list_rank)
 
 def ts(f):
     f.data = (
         f.data.sort_values(by="timestamp")
-        .assign(ts=(f.data.timestamp - f.data.timestamp.iloc[0]).dt.seconds)
+        .assign(ts=(f.data.timestamp - f.data.timestamp.iloc[0]).dt.total_seconds)
         .drop_duplicates(subset=["ts"])
     )
     return f
@@ -228,22 +227,12 @@ def est_ff(f):
     return f.assign(ff_kgs_est=ff, mass_est=mass)
 
 
-def proc_train(batchsize=100, num_thread=6):
-    # for fid in tqdm(flight_list_train.sort_values('takeoff').flight_id.iloc[0:10]):
-    #     df = utils.get_train_df(fid)
-    #     flight = (
-    #         Flight(df)
-    #         .pipe(utils.add_airport_rank)
-    #         .pipe(utils.interp_lla)
-    #         .resample('1s', projection='lcc')
-    #         .filter()
-    #         .pipe(utils.get_wind, meteo_grid)
-    #         # .pipe(utils.save_flight_train)
-    #     )
-    flight_list = utils.flight_list_train.sort_values(by='takeoff')
+def proc_train(batchsize=100, num_thread=6, flight_list=None):
+    if flight_list is None:
+        flight_list = utils.flight_list_train.sort_values(by='takeoff')
     total = len(flight_list)
     num_loops = np.ceil(total / batchsize).astype(int)
-    for i in tqdm(range(num_loops)):
+    for i in tqdm(range(num_loops), f'processing train data, total: {total}'):
         start = i * batchsize
         end = (i + 1) * batchsize if i != num_loops - 1 else total
         
@@ -254,6 +243,8 @@ def proc_train(batchsize=100, num_thread=6):
             .pipe(utils.add_airport)
             .pipe(utils.interp_lla)
             .pipe(utils.estimate_missing_acars_cluster)
+            .pipe(fill_gap.fix_alt)
+            .pipe(utils.interp_lla)
             .filter(altitude=(9), latitude=(11), longitude=(11))
             .resample('1s', projection='lcc')
             .eval(num_thread, f"processing from {start} to {end} before meteo data")
@@ -272,17 +263,69 @@ def proc_train(batchsize=100, num_thread=6):
             .eval(num_thread, f"processing from {start} to {end} after meteo data")
         )
 
-def proc_rank():
-    pass
+def proc_rank(batchsize=100, num_thread=6, flight_list=None):
+    if flight_list is None:
+        flight_list = utils.flight_list_rank.sort_values(by='takeoff')
+    total = len(flight_list)
+    num_loops = np.ceil(total / batchsize).astype(int)
+    for i in tqdm(range(num_loops), f'processing rank data, total: {total}'):
+        start = i * batchsize
+        end = (i + 1) * batchsize if i != num_loops - 1 else total
+        
+        fid_batch = flight_list.flight_id.iloc[start: end]
+        t = Traffic(pd.concat([utils.get_fdf(fid, utils.FlightSet.RANK) for fid in fid_batch]))
+        data = (
+            t
+            .pipe(utils.add_airport)
+            .pipe(utils.interp_lla)
+            .pipe(utils.estimate_missing_acars_cluster)
+            .pipe(fill_gap.fix_alt)
+            .pipe(utils.interp_lla)
+            .filter(altitude=(9), latitude=(11), longitude=(11))
+            .resample('1s', projection='lcc')
+            .eval(num_thread, f"processing from {start} to {end} before meteo data")
+        ).data
+        
+        t = (
+            Traffic(utils.get_wind_df(data, meteo_grid))
+            # .pipe(utils.get_wind, meteo_grid)
+            .pipe(utils.compute_tas)
+            .pipe(ts)
+            .pipe(est_dist)
+            .pipe(get_mach_cas)
+            .pipe(estimate_mass_24_chgpt)
+            .pipe(est_ff)
+            .pipe(utils.save_flight_rank)
+            .eval(num_thread, f"processing from {start} to {end} after meteo data")
+        )
+
 
 def main(args):
     batchsize = args.batchsize
     threads = args.threads
-    proc_train(batchsize=batchsize, num_thread=threads)
-    # proc_rank()
+    if args.train:
+        flight_list = utils.flight_list_train[train_ok_mask].sort_values(by='takeoff')
+        if args.skip_existing:
+            proc_dir = utils.data_dir / 'flight_train_preproc'
+            fids = [f.stem for f in proc_dir.glob("*.parquet")]
+            proc_mask = ~flight_list.flight_id.isin(fids)
+            flight_list = flight_list[proc_mask]
+        proc_train(batchsize=batchsize, num_thread=threads, flight_list=flight_list)
+    if args.rank:
+        flight_list = utils.flight_list_rank[rank_ok_mask].sort_values(by='takeoff')
+        if args.skip_existing:
+            proc_dir = utils.data_dir / 'flight_rank_preproc'
+            fids = [f.stem for f in proc_dir.glob("*.parquet")]
+            proc_mask = ~flight_list.flight_id.isin(fids)
+            flight_list = flight_list[proc_mask]
+
+        proc_rank(batchsize=batchsize, num_thread=threads, flight_list=flight_list)
 
 if __name__== "__main__":
     parser = ArgumentParser(description='preprocess flights')
     parser.add_argument('-b', '--batchsize', type=int, default=100)
     parser.add_argument('-t', '--threads', type=int, default=6)
+    parser.add_argument('--skip-existing', action='store_true')
+    parser.add_argument('--train', action='store_true')
+    parser.add_argument('--rank', action='store_true')
     main(parser.parse_args())
