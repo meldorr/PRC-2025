@@ -15,6 +15,7 @@ parent_dir = Path(os.path.abspath('')).resolve().parent
 if not os.path.exists(parent_dir / "data"):
     parent_dir = Path(os.path.abspath(__file__)).resolve().parent.parent
 data_dir = parent_dir / "data"
+lgbm_data_dir = data_dir / 'lgbm'
 model_dir = parent_dir / "models"
 train_traj_dir = data_dir / "flights_train"
 rank_traj_dir = data_dir / "flights_rank"
@@ -26,11 +27,11 @@ fuel_train_data = pd.read_parquet(data_dir / 'fuel_train.parquet')
 fuel_rank_data = pd.read_parquet(data_dir / 'fuel_rank_submission.parquet')
 flight_list_train = pd.read_parquet(data_dir / 'flightlist_train.parquet')
 flight_list_rank = pd.read_parquet(data_dir / 'flightlist_rank.parquet')
-train_fuel_segs_by_id = {fid: grp for fid, grp in fuel_train_data.sort_values('start').groupby('flight_id')}
-rank_fuel_segs_by_id = {fid: grp for fid, grp in fuel_rank_data.sort_values('start').groupby('flight_id')}
+train_fuel_segs_by_id = {fid: grp.drop(columns=['flight_id']) for fid, grp in fuel_train_data.sort_values('start').groupby('flight_id')}
+rank_fuel_segs_by_id = {fid: grp.drop(columns=['flight_id']) for fid, grp in fuel_rank_data.sort_values('start').groupby('flight_id')}
 
-dups_train_fid = pd.read_parquet(data_dir / 'dup_latlon_fid_train.parquet').flight_id
-dups_rank_fid = pd.read_parquet(data_dir / 'dup_latlon_fid_rank.parquet').flight_id
+# dups_train_fid = pd.read_parquet(data_dir / 'dup_latlon_fid_train.parquet').flight_id
+# dups_rank_fid = pd.read_parquet(data_dir / 'dup_latlon_fid_rank.parquet').flight_id
 
 class FlightSet(Enum):
     UNKNOWN = 0
@@ -215,16 +216,16 @@ def get_wind_df(df, meteo_grid):
     return meteo_grid.interpolate(df)
 
 def save_flight_rank(flight):
-    flight.to_parquet(data_dir / f'flight_rank_preproc/{flight.flight_id}.parquet')
+    flight.to_parquet(data_dir / f'flights_rank_preproc/{flight.flight_id}.parquet')
     return flight
 
 def save_flight_train(flight):
-    flight.to_parquet(data_dir / f'flight_train_preproc/{flight.flight_id}.parquet')
+    flight.to_parquet(data_dir / f'flights_train_preproc/{flight.flight_id}.parquet')
     return flight
 
 def get_continuous_acars_cluster(df):
     # find acars data indices that are not surrounded by adsb data
-    acars_idx = np.where(df.source=='acars')[0]
+    acars_idx = np.where(df.source!='adsb')[0]
     split_indices = np.where(np.diff(acars_idx) != 1)[0] + 1
     clusters = [cluster for cluster in np.split(acars_idx, split_indices) if len(cluster) > 1]
     return clusters

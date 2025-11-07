@@ -10,7 +10,13 @@ from argparse import ArgumentParser
 import fill_gap
 
 import warnings
-warnings.filterwarnings('ignore')
+
+warnings.filterwarnings(
+    action = 'ignore',
+    category = UserWarning,
+    message = r".*Drag polar:\s*using synonym"
+    # module = r'openap\.drag'
+)
 
 era5_path = "/media/zpyang/extra/meteo/era5-zarr"
 meteo_grid = ArcoEra5(local_store=era5_path)
@@ -226,7 +232,15 @@ def est_ff(f):
     # return f.assign(ff_kgs_est=ff, thrust_est = T, mass_est=mass)
     return f.assign(ff_kgs_est=ff, mass_est=mass)
 
-def compute_tas(flight: Flight) -> pd.DataFrame:
+def compute_tas(flight: Flight) -> pd.DataFrame:  
+    # fid = flight.flight_id
+    # if flight_set is None:
+    #     flight_set = utils.FlightSet.get_set(fid)
+    # if flight_set is utils.FlightSet.TRAIN:
+    #     fuel_segs = utils.train_fuel_segs_by_id[fid]
+    # else:
+    #     fuel_segs = utils.rank_fuel_segs_by_id[fid]
+    
     f_df = flight.data
     vg = f_df.groundspeed * openap.aero.kts
     dt = f_df.timestamp.diff().dt.total_seconds()
@@ -237,18 +251,18 @@ def compute_tas(flight: Flight) -> pd.DataFrame:
     va = np.sqrt((vax**2 + vay**2))
     compute_tas = va / openap.aero.kts
     airdist = compute_tas * dt * openap.aero.kts
-    # f_df.loc[f_df.TAS.isna(), 'TAS'] = compute_tas[f_df.TAS.isna()] # this does not work after resampling
+    f_df.loc[f_df.TAS.isna(), 'TAS'] = compute_tas[f_df.TAS.isna()] # this does not work after resampling
     f_df = f_df.assign(
         airdist=airdist.cumsum() / 1000,
-        TAS=compute_tas # we just assign all TAS to computed TAS, given that ACARS data is sparse anyway
+        # TAS=compute_tas # we just assign all TAS to computed TAS, given that ACARS data is sparse anyway
     )
     del vg, dt, vgx, vgy, vax, vay, va, compute_tas, airdist
-
     return Flight(f_df)
 
 def proc_train(batchsize=100, num_thread=6, flight_list=None):
     if flight_list is None:
-        flight_list = utils.flight_list_train.sort_values(by='takeoff')
+        warnings.warn("Please provide a flight list of training data...")
+        return None
     total = len(flight_list)
     num_loops = np.ceil(total / batchsize).astype(int)
     for i in tqdm(range(num_loops), f'processing train data, total: {total}'):
@@ -266,8 +280,9 @@ def proc_train(batchsize=100, num_thread=6, flight_list=None):
             .pipe(utils.interp_lla)
             .filter(altitude=(9), latitude=(11), longitude=(11))
             .resample('1s', projection='lcc')
-            .pipe(utils.get_wind, meteo_grid)
-            .pipe(compute_tas)
+            .phases()
+            # .pipe(utils.get_wind, meteo_grid)
+            # .pipe(compute_tas)
             .pipe(ts)
             .pipe(est_dist)
             .pipe(get_mach_cas)
@@ -279,7 +294,8 @@ def proc_train(batchsize=100, num_thread=6, flight_list=None):
 
 def proc_rank(batchsize=100, num_thread=6, flight_list=None):
     if flight_list is None:
-        flight_list = utils.flight_list_rank.sort_values(by='takeoff')
+        warnings.warn("Please provide a flight list of ranking data...")
+        return None
     total = len(flight_list)
     num_loops = np.ceil(total / batchsize).astype(int)
     for i in tqdm(range(num_loops), f'processing rank data, total: {total}'):
@@ -297,6 +313,7 @@ def proc_rank(batchsize=100, num_thread=6, flight_list=None):
             .pipe(utils.interp_lla)
             .filter(altitude=(9), latitude=(11), longitude=(11))
             .resample('1s', projection='lcc')
+            .phases()
             .pipe(utils.get_wind, meteo_grid)
             .pipe(compute_tas)
             .pipe(ts)
@@ -311,30 +328,39 @@ def proc_rank(batchsize=100, num_thread=6, flight_list=None):
 
 def main(args):
     batchsize = args.batchsize
-    threads = args.threads
+    threads = args.jobs
     if args.train:
-        flight_list = utils.flight_list_train[train_ok_mask].sort_values(by='takeoff')
+        if args.all:
+            flight_list = utils.flight_list_train.sort_values(by='takeoff')
+        else:
+            flight_list = utils.flight_list_train[train_ok_mask].sort_values(by='takeoff')
         if args.skip_existing:
-            proc_dir = utils.data_dir / 'flight_train_preproc'
+            proc_dir = utils.data_dir / 'flights_train_preproc'
             fids = [f.stem for f in proc_dir.glob("*.parquet")]
             proc_mask = ~flight_list.flight_id.isin(fids)
             flight_list = flight_list[proc_mask]
         proc_train(batchsize=batchsize, num_thread=threads, flight_list=flight_list)
     if args.rank:
-        flight_list = utils.flight_list_rank[rank_ok_mask].sort_values(by='takeoff')
+        if args.all:
+            flight_list = utils.flight_list_rank.sort_values(by='takeoff')
+        else:
+            flight_list = utils.flight_list_rank[rank_ok_mask].sort_values(by='takeoff')
+
         if args.skip_existing:
-            proc_dir = utils.data_dir / 'flight_rank_preproc'
+            proc_dir = utils.data_dir / 'flights_rank_preproc'
             fids = [f.stem for f in proc_dir.glob("*.parquet")]
             proc_mask = ~flight_list.flight_id.isin(fids)
             flight_list = flight_list[proc_mask]
 
         proc_rank(batchsize=batchsize, num_thread=threads, flight_list=flight_list)
 
+
 if __name__== "__main__":
     parser = ArgumentParser(description='preprocess flights')
     parser.add_argument('-b', '--batchsize', type=int, default=100)
-    parser.add_argument('-t', '--threads', type=int, default=6)
+    parser.add_argument('-j', '--jobs', type=int, default=6)
     parser.add_argument('--skip-existing', action='store_true')
     parser.add_argument('--train', action='store_true')
     parser.add_argument('--rank', action='store_true')
+    parser.add_argument('--all', action='store_true')
     main(parser.parse_args())

@@ -32,8 +32,10 @@ from sklearn.model_selection import KFold, cross_val_score
 import numpy as np
 import pickle
 
+import utils
+
 # %%
-flist = pd.read_parquet("flightlist_train.parquet")[
+flist = pd.read_parquet(utils.data_dir / "flightlist_train.parquet")[
     [
         "flight_date",
         "aircraft_type",
@@ -44,23 +46,25 @@ flist = pd.read_parquet("flightlist_train.parquet")[
         "flight_id",
     ]
 ]
-flight = pd.read_parquet("newprc7_fuel_train.parquet").rename(
+flight = pd.read_parquet(utils.lgbm_data_dir / "newprc7_fuel_train.parquet").rename(
     columns={"fid": "flight_id"}
 )
-fuel = pd.read_parquet("fuel_train_updated.parquet")
+fuel = pd.read_parquet(utils.data_dir / "fuel_train_updated.parquet")
 fuel = fuel.merge(flight)
 dff = pd.merge(fuel, flist, on="flight_id", how="inner")
-ac_tows = pd.read_csv("ac_tows.csv")
+ac_tows = pd.read_csv(utils.data_dir / "ac_tows.csv")
 dff = dff.merge(
     ac_tows,
     left_on="aircraft_type",
     right_on="ac",
     how="left",
 )
-
-dff.to_parquet("processed_fuel_train.parquet", index=False)
+out_takeoff_mask = dff.start < dff.takeoff
+out_landed_mask = dff.end > dff.landed
+dff = dff.assign(window_out_takeoff=out_takeoff_mask, window_out_landed=out_landed_mask)
+dff.to_parquet(utils.lgbm_data_dir / "processed_fuel_train.parquet", index=False)
 # %%
-dff = pd.read_parquet("processed_fuel_train.parquet")
+dff = pd.read_parquet(utils.lgbm_data_dir / "processed_fuel_train.parquet")
 
 dff["flight_date"] = pd.to_datetime(dff["flight_date"], format="%Y-%m-%d")
 dff["day_of_year"] = dff["flight_date"].dt.dayofyear
@@ -82,55 +86,64 @@ dff = dff.drop(
         "origin_icao",
         "destination_icao",
         # "phase",
-        # "day_of_year",
-        # "hour_takeoff",
-        # "hour_landed",
-        # "source",
+        "day_of_year",
+        "hour_takeoff",
+        "hour_landed",
+        "source",
         # "vertical_rate_max",
         # "ff_kgs",
         # "TAS",
         # "mach",
-        # "compute_gs",
-        # "compute_track",
+        "compute_gs",
+        "compute_track",
         # "m_tow",
         # "track",
         # "tow_est_kg",
-        # "longitude",
+        "longitude",
+        "latitude",
+        "max_tow_ch_set",
+        "min_tow_ch_set"
     ]
 )
 ct_features = [
     "typecode",
-    "source",
+    # "source",
     "phase",
-    "day_of_year",
-    "hour_takeoff",
-    "hour_landed",
+    # "window_out_takeoff",
+    # "window_out_landed"
+    # "day_of_year",
+    # "hour_takeoff",
+    # "hour_landed",
 ]
 dff[ct_features] = dff[ct_features].astype("category")
-dff.to_parquet("dff_lgb.parquet", index=False)
+dff = dff.assign(ff_res= (dff.ff_kgs - dff.ff_kgs_est).fillna(0))
+dff.to_parquet(utils.lgbm_data_dir / "dff_lgb.parquet", index=False)
 # %%
 ############### Train-Test check #################
-dff = pd.read_parquet("dff_lgb.parquet")
+dff = pd.read_parquet(utils.lgbm_data_dir / "dff_lgb.parquet")
 # dff =dff
 ct_features = [
     "typecode",
-    "source",
+    # "source",
     "phase",
     # "origin_icao",
     # "destination_icao",
-    "day_of_year",
-    "hour_takeoff",
-    "hour_landed",
+    # "day_of_year",
+    # "hour_takeoff",
+    # "hour_landed",
 ]
 dff[ct_features] = dff[ct_features].astype("category")
 
 # ############### Train-Test check #################
-dff["fuel_kg"] = dff["ff_kgs"]
-X = dff.reset_index(drop=True)
-y = dff.reset_index(drop=True)["fuel_kg"]
+# dff["fuel_kg"] = dff["ff_kgs"] # uncomment to train fuel burn directly
+ok_mask = ~(dff.window_out_takeoff | dff.window_out_landed)
+X = dff[ok_mask].reset_index(drop=True).drop(columns=['window_out_takeoff', 'window_out_landed'])
+# y = dff.reset_index(drop=True)["fuel_kg"]
+y = dff[ok_mask].reset_index(drop=True)['ff_res'].drop(columns=['window_out_takeoff', 'window_out_landed'])
 dfeat = pd.DataFrame(
-    list(X.drop(columns=["idx", "fuel_kg", "ff_kgs"]).columns), columns=["col_name"]
+    list(X.drop(columns=["idx", "fuel_kg", "ff_kgs", "ff_res"]).columns), columns=["col_name"]
 )
+
 rmserr = []
 for i in range(1):
 
@@ -138,12 +151,15 @@ for i in range(1):
         X,
         y,
         test_size=0.2,
-        # random_state=42,
+        random_state=42,
     )
-
-    X_train = X_train.query(f"ff_kgs<6.5")
-    X_train = X_train.drop(columns=["idx", "fuel_kg", "ff_kgs"])
-    X_test = X_test.drop(columns=["fuel_kg", "ff_kgs"])
+    
+    X_train = X_train.query(f"ff_kgs<6.5").query(f"TAS < 550").query("CAS < 300").query('mass_est > 20000')
+    
+    fuel_true = X_test['fuel_kg']
+    
+    X_train = X_train.drop(columns=["idx", "fuel_kg", "ff_kgs", "ff_res"])
+    X_test = X_test.drop(columns=["fuel_kg", "ff_kgs", "ff_res"])
     y_train = y_train[X_train.index]
     column_indices = [X_train.columns.get_loc(col) for col in ct_features]
 
@@ -165,13 +181,13 @@ for i in range(1):
     )
     # model = joblib.load("lgbm_ff_estim.pkl")
     # # make the prediction using the resulting model
-    preds = model.predict(X_test.drop(columns=["idx"]), categorical_feature=ct_features)
-    print(preds)
-    joblib.dump(model, f"lgbm_ff_estim.pkl")
-
-    X_test = X_test.assign(fuel_true=y_test, fuel_pred=abs(preds))
+    pred = model.predict(X_test.drop(columns=["idx"]), categorical_feature=ct_features)
+    print(pred)
+    joblib.dump(model, utils.model_dir / "lgbm_ff_estim_ff_res.pkl")
+    fuel_pred = (pred + X_test.ff_kgs_est.fillna(0)) * X_test.deltat
+    X_test = X_test.assign(fuel_true=fuel_true, fuel_pred=fuel_pred, ff_res_pred=pred)
     df = pd.DataFrame(y_test.values, columns=["y_test"])
-    df = df.assign(y_pred=preds)
+    df = df.assign(y_pred=pred)
     print(f"RMSE{i}:", rmse(df.y_test, df.y_pred))
     print(f"MAPE{i}:", 100 * mean_absolute_percentage_error(df.y_test, df.y_pred), " %")
     rmserr.append(
@@ -184,13 +200,19 @@ for i in range(1):
 
     dfeat = dfeat.assign(imp=model.feature_importances_)
     dfeat = dfeat.rename(columns={"imp": f"imp{i}"})
-plt.scatter(df.y_pred, df.y_test)
-plt.show()
-dff0 = pd.read_parquet("dff_lgb.parquet")
+fig = plt.figure()
+ax = fig.add_subplot()
+# ax.scatter(df.y_pred, df.y_test)
+ax.scatter(X_test.fuel_pred, X_test.fuel_true)
+ax.set_aspect('equal')
+ax.set_xlabel('pred residual')
+ax.set_ylabel('true residual')
+fig.show()
+dff0 = pd.read_parquet(utils.lgbm_data_dir / "dff_lgb.parquet")
 df_out = (
-    X_test[["idx", "deltat", "fuel_true", "fuel_pred"]]
-    .merge(dff0[["idx", "fuel_kg", "ff_kgs"]])
-    .assign(fuel_kg_pred=lambda x: x.fuel_pred * x.deltat)
+    X_test[["idx", "deltat", "fuel_true", "fuel_pred", "ff_res_pred"]]
+    .merge(dff[["idx", "fuel_kg", "ff_kgs", "ff_kgs_est", "ff_res"]])
+    # .assign(fuel_kg_pred=lambda x: x.fuel_pred * x.deltat)
 )
 rmserr = pd.DataFrame().from_dict(rmserr)
 print("RMSE :", rmserr.rmse.mean())
@@ -210,7 +232,7 @@ print(
         str(
             round(
                 100
-                * mean_absolute_percentage_error(df_out.fuel_kg, df_out.fuel_kg_pred),
+                * mean_absolute_percentage_error(df_out.fuel_true, df_out.fuel_pred),
                 3,
             )
         )
@@ -218,12 +240,11 @@ print(
     + " %"
 )
 df_out = df_out.assign(
-    err=lambda x: x.fuel_kg - x.fuel_kg_pred, err_ff=lambda x: x.fuel_true - x.fuel_pred
+    err=lambda x: x.fuel_true - x.fuel_pred, err_ff=lambda x: x.ff_kgs - (x.ff_kgs_est + x.ff_res)
 )
 df_out = df_out.assign(ape=lambda x: abs(x.err) / x.fuel_kg * 100)
 # # %%
 # df_out1 = df_out.copy()
-# %%
 ## df_out = df_out1.query("ff_kgs<20")
 # %%
 
@@ -306,7 +327,7 @@ bins = 20
 
 # Compute 2D histogram
 H, xedges, yedges = np.histogram2d(
-    np.round(df_out.fuel_kg_pred), np.round(df_out.fuel_kg), bins=bins
+    np.round(df_out.fuel_pred), np.round(df_out.fuel_kg), bins=bins
 )
 
 Hmasked = np.ma.masked_where(H == 0, H)
@@ -314,7 +335,7 @@ plt.figure(figsize=(8, 4))
 ax = plt.gca()
 ax.grid(True)
 ax.scatter(
-    np.round(df_out.fuel_kg_pred),
+    np.round(df_out.fuel_pred),
     np.round(df_out.fuel_kg),
     c="tab:blue",
     s=5,
@@ -567,7 +588,7 @@ for ac in df.typecode.unique():
 # %%
 df3 = pd.DataFrame().from_dict(l)
 # %%
-flist = pd.read_parquet("flightlist_train.parquet")[
+flist = pd.read_parquet(utils.data_dir / "flightlist_train.parquet")[
     [
         "flight_date",
         "aircraft_type",
@@ -578,13 +599,13 @@ flist = pd.read_parquet("flightlist_train.parquet")[
         "flight_id",
     ]
 ]
-flight = pd.read_parquet("newprc7_fuel_train.parquet").rename(
+flight = pd.read_parquet(utils.lgbm_data_dir / "newprc7_fuel_train.parquet").rename(
     columns={"fid": "flight_id"}
 )
-fuel = pd.read_parquet("fuel_train_updated.parquet")
+fuel = pd.read_parquet(utils.data_dir / "fuel_train_updated.parquet")
 fuel = fuel.merge(flight)
 dff = pd.merge(fuel, flist, on="flight_id", how="inner")
-ac_tows = pd.read_csv("ac_tows.csv")
+ac_tows = pd.read_csv(utils.data_dir / "ac_tows.csv")
 dff = dff.merge(
     ac_tows,
     left_on="aircraft_type",
