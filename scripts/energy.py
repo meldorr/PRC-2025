@@ -185,6 +185,39 @@ class Energy:
         return pd.Series(tas)
     
     @staticmethod
+    def acceleration(df: pd.DataFrame, order: int = 1) -> pd.Series:
+        """
+        Estimate acceleration
+        Args:
+            df (DataFrame): flight data with TAS and dt
+        Returns:
+            acceleration (Series): acceleration estimate
+        """
+        acceleration = 0.
+
+        # First order backward
+        if order == 1:
+            tas_currrent = np.array(df.TAS)
+            t_current = np.array(df.timestamp)
+            tas_prev = np.roll(df.TAS, 1)
+            t_prev = np.roll(df.timestamp, 1)
+
+            acceleration = (tas_currrent - tas_prev) / (t_current - t_prev)
+        # Second order backward
+        elif order == 2:
+            tas_current = np.array(df.TAS)
+            tas_prev = np.roll(df.TAS, 1)
+            tas_2prev = np.roll(df.TAS, 2)
+            t_current = np.array(df.timestamp)
+            t_prev = np.roll(df.timestamp, 1)
+            t_2prev = np.roll(df.timestamp, 2)
+
+            # Probably on works well if dt is constant
+            acceleration = (tas_current - 2*tas_prev + tas_2prev)/np.power(t_current + t_prev + t_2prev, 2)
+
+        return acceleration
+    
+    @staticmethod
     def drag_estimate(df: pd.DataFrame) -> pd.Series:
         """
         Estimate drag
@@ -215,6 +248,7 @@ class Energy:
 
         return pd.Series(T)
     
+    @staticmethod
     def work_done(df: pd.DataFrame) -> float:
         """
         Compute the work done for the data points in the input DataFrame
@@ -242,12 +276,13 @@ class Energy:
         return float(W)
     
     @staticmethod
-    def density_from_temperature(temperature) -> float:
+    def density_from_temperature(temperature, pressure) -> float:
         """
         first get pressure from baro alt -> based on isa
         get rho from pressure and temperature
         """
-        pass
+        return pressure/(R*temperature)
+
 
 def energy_pipe(flight: Flight):
     """
@@ -256,4 +291,11 @@ def energy_pipe(flight: Flight):
     2. drag
     3. thrust
     """
+    flight['wing_surface'], flight['cd0'], flight['k'] = Energy.aerodynamic_properties(flight)
+    _, flight['pressure'], _ = Energy.isa(flight)
+    flight['density'] = Energy.density_from_temperature(flight.temperature, flight.pressure)
+    flight['drag'] = Energy.drag_estimate(flight)
+    flight['acceleration'] = Energy.acceleration(flight)
+    flight['thrust'] = Energy.thrust_estimate(flight)
+
     return flight
