@@ -1,0 +1,71 @@
+import click
+from .preprocessor import Preprocessor
+from . import data
+from .data import FlightSet
+from fastmeteo.source import ArcoEra5
+
+
+@click.command()
+@click.option("-j", "--jobs", default=8, help="number of jobs")
+@click.option(
+    "-s", "--set", prompt="(train, rank, final)", help="train, rank, or final dataset"
+)
+@click.option("-v", "--version", help="preprocess version")
+@click.option("--skip", default=False, help="skip already processed flights")
+@click.option("-m", "--method", help="presets are [simple, no-wind, wind]")
+def preproc_main(jobs, set, version, skip, method):
+    if version is not None:
+        try:
+            version = int(version)
+        except ValueError:
+            version = str(version)
+
+    if set == "train":
+        meteo_grid = ArcoEra5(local_store="/mnt/sda1/meteo/era5-zarr")
+        flight_list = data.flight_list_train.sort_values(by="takeoff")
+
+        processor = (
+            Preprocessor(
+                jobs=jobs,
+                flight_set=FlightSet.TRAIN,
+                version=version,
+            )
+            .set_meteo_grid(meteo_grid)
+        )
+
+    elif set == "rank":
+        meteo_grid = ArcoEra5(local_store="/mnt/sda1/meteo/era5-zarr")
+        # meteo_grid = '/mnt/sda1/meteo/era5-zarr'
+        processor = (
+            Preprocessor(
+                jobs=jobs,
+                flight_set=FlightSet.RANK,
+                version=version,
+            )
+            .set_meteo_grid(meteo_grid)
+        )
+
+    elif set == "final":
+        meteo_grid = ArcoEra5(local_store="/mnt/sdb1/meteo/era5-zarr")
+        processor = (
+            Preprocessor(
+                jobs=jobs,
+                flight_set=FlightSet.FINAL,
+                version=version,
+            )
+            .set_meteo_grid(meteo_grid)
+        )
+
+
+    if method == 'simple':
+        processor.run_pipe(pipe=Preprocessor.simple_pipe)
+    elif method == 'no-wind':
+        processor.run_pipe(pipe=Preprocessor.proc_pipe_no_wind)
+    elif method == 'wind':
+        processor.run_pipe(pipe=Preprocessor.proc_pipe_wind, meteo_grid=processor.meteo_grid)
+
+    # not implemented yet, do we even need it?
+    if skip:
+        fids = [f.stem for f in processor.preproc_dir.glob("*.parquet")]
+        proc_mask = ~flight_list.flight_id.isin(fids)
+        flight_list = flight_list[proc_mask]
