@@ -373,6 +373,8 @@ class FlightProc(Flight):
                 mass = 1.15 * oew
             elif mass == np.nan:
                 mass = 0.85 * m_tow
+        if mass == np.nan:
+            mass = 0.85 * m_tow
 
         return self.assign(tow_est_kg=mass)
 
@@ -440,7 +442,9 @@ class FlightProc(Flight):
 
 
 class Preprocessor:
-    def __init__(self, jobs, flight_set, flight_list=None, version: int | None = None):
+    def __init__(
+        self, jobs, flight_set, flight_list=None, version: int | str | None = None
+    ):
         self.jobs = jobs
         self.flight_set = flight_set
         if self.flight_set is FlightSet.TRAIN:
@@ -477,7 +481,7 @@ class Preprocessor:
     def set_meteo_grid(self, grid):
         self.meteo_grid = grid
         return self
-    
+
     @staticmethod
     def proc_pipe_wind(fid, flight_set, preproc_dir, meteo_grid):
         df = data.get_raw_df(fid, flight_set)
@@ -486,7 +490,14 @@ class Preprocessor:
             flight.add_airport()
             .interp_lla()
             .estimate_missing_sparse_cluster()
-            .filter()
+            .filter(
+                altitude=17,
+                latitude=17,
+                longitude=17,
+                vertical_rate=3,
+                groundspeed=5,
+                track=17,
+            )
             .resample("1s", projection="lcc")
             .ts()
             .phases()
@@ -502,17 +513,24 @@ class Preprocessor:
 
     @staticmethod
     def proc_pipe_no_wind(fid, flight_set, preproc_dir):
-
         df = data.get_raw_df(fid, flight_set)
         flight = FlightProc(df, flight_set)
         (
             flight.add_airport()
             .interp_lla()
             .estimate_missing_sparse_cluster()
-            .filter()
+            .filter(
+                altitude=17,
+                latitude=17,
+                longitude=17,
+                vertical_rate=3,
+                groundspeed=5,
+                track=17,
+            )
             .resample("1s", projection="lcc")
             .ts()
             .phases()
+            .est_dist()
             .tas_from_mach_cas()
             # .get_wind(self.meteo_grid)
             # .tas_from_wind()
@@ -532,15 +550,27 @@ class Preprocessor:
         df = data.get_raw_df(fid, flight_set)
         flight = FlightProc(df, flight_set)
         (
-            flight.filter()
+            flight.filter(
+                altitude=17,
+                latitude=17,
+                longitude=17,
+                vertical_rate=3,
+                groundspeed=5,
+                track=17,
+            )
             .resample("1s", projection="lcc")
             .ts()
+            .phases()
             .tas_from_mach_cas()
             .to_parquet(preproc_dir / f"{fid}.parquet")
         )
         return True
 
     def run_pipe(self, pipe=None, **kwargs):
+        """
+        run the preprocessing pipeline
+        @Input: pipe should be a static function
+        """
         fids = self.flight_list.flight_id
         if pipe is None:
             pipe = type(self).simple_pipe

@@ -6,7 +6,7 @@ import warnings
 
 parent_dir = Path(os.path.abspath(__file__)).resolve().parent.parent.parent
 data_dir = parent_dir / "data"
-lgbm_data_dir = data_dir / "lgbm"
+lgbm_data_dir = data_dir / "lgbm_dataset"
 model_dir = parent_dir / "models"
 train_traj_dir = data_dir / "flights_train"
 rank_traj_dir = data_dir / "flights_rank"

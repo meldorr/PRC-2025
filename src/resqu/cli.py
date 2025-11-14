@@ -1,8 +1,6 @@
 import click
-from .preprocessor import Preprocessor
 from . import data
 from .data import FlightSet
-from fastmeteo.source import ArcoEra5
 
 
 @click.command()
@@ -12,8 +10,11 @@ from fastmeteo.source import ArcoEra5
 )
 @click.option("-v", "--version", help="preprocess version")
 @click.option("--skip", default=False, help="skip already processed flights")
-@click.option("-m", "--method", help="presets are [simple, no-wind, wind]")
+@click.option("-m", "--method", default='simple', help="presets are [simple, no-wind, wind]")
 def preproc_main(jobs, set, version, skip, method):
+    from .preprocessor import Preprocessor
+    from fastmeteo.source import ArcoEra5
+
     if version is not None:
         try:
             version = int(version)
@@ -69,3 +70,28 @@ def preproc_main(jobs, set, version, skip, method):
         fids = [f.stem for f in processor.preproc_dir.glob("*.parquet")]
         proc_mask = ~flight_list.flight_id.isin(fids)
         flight_list = flight_list[proc_mask]
+
+@click.command()
+@click.option('--raw', default=False)
+@click.option('-i', '--in-dir', prompt='specify directory of preprocessed flights', type=str)
+@click.option('-o', '--out-dir', prompt='specify directory of the output dataset', type=str)
+@click.option('-s', '--set', 'flight_set', type=str)
+def make_dataset_main(raw, in_dir, out_dir, flight_set):
+    from . import make_dataset
+    from pathlib import Path
+    in_dir = Path(in_dir).resolve()
+    out_dir = Path(out_dir).resolve()
+    if flight_set == 'train':
+        flight_set = FlightSet.TRAIN
+    elif flight_set == 'rank':
+        flight_set = FlightSet.RANK
+    elif flight_set == 'final':
+        flight_set = FlightSet.FINAL
+    else:
+        flight_set = None
+
+    if raw:
+        make_dataset.make_raw_dataset(in_dir, out_dir, flight_set)
+    
+    else:
+        make_dataset.make_lgbm_dataset(in_dir, out_dir, flight_set)

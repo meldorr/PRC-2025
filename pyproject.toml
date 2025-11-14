@@ -18,3 +18,4 @@ dependencies = [
 
 [project.scripts]
 resqu-preproc = "resqu.cli:preproc_main"
+resqu-make-dataset = "resqu.cli:make_dataset_main"
