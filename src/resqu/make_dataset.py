@@ -17,7 +17,7 @@ def process_flight_raw(
     fid: str,
     in_dir: Path,
     out_dir: Path,
-    fuel_df: pd.DataFrame,
+    flight_set: FlightSet | None = None,
 ):
     """
     Args:
@@ -31,6 +31,7 @@ def process_flight_raw(
     out_dir.mkdir(exist_ok=True)
 
     flight_df = pd.read_parquet(in_dir / f"{fid}.parquet")
+    fuel_df = data.get_fuel_id(fid, flight_set)
     results = []
     # flight_dist = flight_df.distance_km.max()
     for idx, row in fuel_df.iterrows():
@@ -43,15 +44,12 @@ def process_flight_raw(
     return
 
 
-def process_flight_agg(fid: str, in_dir: Path, fuel_df: pd.DataFrame):
+def process_flight_agg(fid: str, in_dir: Path, flight_set: FlightSet | None = None):
     """
-    Aggregated data of a segment in the fuel window
+    Aggregated data of a trajectory segment in the fuel window
     Args:
         fid: flight id
         in_dir: where preprocessed flights are stored
-        out_dir: where postprocessed dfs will be stored
-        fuel_df: fuel data corresponding to the flight id
-        flight_set: train or rank
     """
 
     # if flight_set == FlightSet.FINAL:
@@ -64,7 +62,7 @@ def process_flight_agg(fid: str, in_dir: Path, fuel_df: pd.DataFrame):
     flight_df = pd.read_parquet(in_dir / f"{fid}.parquet")
     results = []
     flight_dist = flight_df.distance_km.max()
-
+    fuel_df = data.get_fuel_id(fid, flight_set)
     for idx, row in fuel_df.iterrows():
         start = row.start
         end = row.end
@@ -75,7 +73,7 @@ def process_flight_agg(fid: str, in_dir: Path, fuel_df: pd.DataFrame):
 
         base_dict = {
             "idx": idx,
-            "fid": fid,
+            "flight_id": fid,
             "start": start,
             "end": end,
             "fuel_kg": row.fuel_kg,
@@ -189,14 +187,17 @@ def process_flight_agg(fid: str, in_dir: Path, fuel_df: pd.DataFrame):
                 }
             )
 
-    return results
+    return pd.DataFrame(results)
 
 
-def process_flight_agg_simple(fid: str, in_dir: Path, fuel_df: pd.DataFrame):
+def process_flight_agg_simple(
+    fid: str, in_dir: Path, flight_set: FlightSet | None = None
+):
     """
     Aggregated data of a segment in the fuel window, simple version
     """
     flight_df = pd.read_parquet(in_dir / f"{fid}.parquet")
+    fuel_df = data.get_fuel_id(fid, flight_set)
     results = []
     # flight_dist = flight_df.distance_km.max()
 
@@ -210,7 +211,7 @@ def process_flight_agg_simple(fid: str, in_dir: Path, fuel_df: pd.DataFrame):
 
         base_dict = {
             "idx": idx,
-            "fid": fid,
+            "flight_id": fid,
             "start": start,
             "end": end,
             "fuel_kg": row.fuel_kg,
@@ -292,6 +293,7 @@ def process_flight_agg_simple(fid: str, in_dir: Path, fuel_df: pd.DataFrame):
                     "CAS_median": seg.CAS.median(),
                 }
             )
+        return results
 
 
 def infer_from_dir(dir: Path):
@@ -309,69 +311,70 @@ def infer_from_dir(dir: Path):
     return flight_set
 
 
-def make_lgbm_dataset(in_dir: Path, out_dir: Path, flight_set: FlightSet | None = None):
+def run_proc(
+    process_func,
+    in_dir: Path,
+    flight_set: FlightSet | None = None,
+    max_workers: int | None = None,
+    **kwargs,
+):
+    """
+    Use processpool executer to run your process_func that makes a dataset
+    by default in_dir will be mapped to process_func using functools.partial
+    additional static argument of process_func can be provided as kwargs and will be mapped
+    Args:
+        process_func: processing function to be submitted to the processpool, by default it should have the signature
+                        ( in_dir, fid, fuel_df)
+                        fid: flight_id
+                        in_dir: directory of the processed flights
+        in_dir: input directory to the process_func, where the preprocessed flights sit
+        flight_set: TRAIN | RANK | FINAL
+        max_workers: Use all cores by default, or specify an integer
+        **kwargs: static inputs to be mapped to process_func
+    Return:
+        all_results: list of results from process_func
+    """
     if not in_dir.exists():
         print("no input directory found")
         return None
     if flight_set is None:
         # infer flight_set from in_dir
         flight_set = infer_from_dir(in_dir)
-    parts = in_dir.name.split("_")
-    if parts[-1] == "preprocess":
-        version = ""
-    else:
-        version = parts[-1]
-    file_name = f"df_{flight_set.name.lower()}{'_' + version}.parquet"
-    out_dir.mkdir(exist_ok=True)
 
     fids = [f.stem for f in in_dir.glob("*.parquet")]
-    fuel_by_id = {fid: data.get_fuel_info(fid, flight_set) for fid in fids}
 
+    func = functools.partial(process_func, in_dir=in_dir, **kwargs)
     all_results = []
-    func = functools.partial(process_flight_agg, in_dir=in_dir)
-    with ProcessPoolExecutor(max_workers=8) as executor:
-        futures = {
-            executor.submit(func, fid=fid, fuel_df=fuel_by_id[fid]): fid for fid in fids
-        }
+    with ProcessPoolExecutor(max_workers=max_workers) as exe:
+        futures = {exe.submit(func, fid=fid): fid for fid in fids}
         for future in tqdm(
             as_completed(futures), total=len(futures), desc="Processing flights"
         ):
-            # all_results.extend(future.result())
             try:
-                all_results.extend(future.result())
+                all_results.append(future.result())
             except Exception as e:
-                print(f"processing {futures[future]}: {e}")
-    df = pd.DataFrame(all_results)
-    df.to_parquet(out_dir / file_name)
+                print(f"Error processing {futures[future]}: {e}")
+
+    return all_results
+
+
+def make_lgbm_dataset(
+    in_dir: Path, out_dir: Path | None = None, flight_set: FlightSet | None = None
+):
+    results = run_proc(
+        process_func=process_flight_agg, in_dir=in_dir, flight_set=flight_set
+    )
+    df = pd.concat(results).sort_values(by="idx").reset_index(drop=True)
+    if out_dir is not None:
+        out_dir.mkdir(exist_ok=True)
+        file_name = f"df_lgbm_{flight_set.name.lower()}.parquet"
+        df.to_parquet(out_dir / file_name)
+    return df
 
 
 def make_raw_dataset(in_dir: Path, out_dir: Path, flight_set: FlightSet | None = None):
-    if not in_dir.exists():
-        print("no input directory found")
-        return None
-    if flight_set is None:
-        # infer flight_set from in_dir
-        flight_set = infer_from_dir(in_dir)
-    parts = in_dir.name.split("_")
-    if parts[-1] == "preprocess":
-        version = ""
-    else:
-        version = parts[-1]
-
-    fids = [f.stem for f in in_dir.glob("*.parquet")]
-    fuel_by_id = {fid: data.get_fuel_info(fid, flight_set) for fid in fids}
-
-    all_results = []
-    func = functools.partial(
-        process_flight_raw, in_dir=in_dir, out_dir=out_dir, flight_set=flight_set
+    run_proc(
+        process_func=process_flight_raw,
+        in_dir=in_dir,
+        out_dir=out_dir,
     )
-    with ProcessPoolExecutor(max_workers=8) as executor:
-        futures = {executor.submit(func, fid, fuel_by_id[fid]): fid for fid in fids}
-        for future in tqdm(
-            as_completed(futures), total=len(futures), desc="Processing flights"
-        ):
-            # all_results.extend(future.result())
-            try:
-                all_results.extend(future.result())
-            except Exception as e:
-                print(f"processing {futures[future]}: {e}")
