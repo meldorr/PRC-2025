@@ -5,6 +5,12 @@ import pandas as pd
 import openap
 from traffic.core import Flight
 
+# ----- Units -----
+kt = 0.51445    # [m/s]
+ft = 0.3048     # [m]
+
+# ----- International Standard Atmosphere -----
+
 layers = ['troposphere',
           'tropopause',
           'stratosphere1',
@@ -44,43 +50,6 @@ gamma = 1.4     # [-]
 
 
 class Energy:
-
-    @staticmethod
-    def mass_properties(df: pd.DataFrame) -> tuple[pd.Series]:
-        """
-        Get relevant mass properties
-        Args:
-            df (DataFrame): data with type code
-        Returns:
-            mtow (Series): maximum take-off weight [kg]
-            mlw (Series): maximum landing weight [kg]
-        """
-
-        # Get correct column name
-        type_col = 'typecode' if 'typecode' in df.columns else 'aircraft_type'
-
-        # DataFrame with multiple type codes
-        if len(df[type_col].unique()) > 1:
-            # Collect relevant parameters
-            mtows = dict()
-            mlws = dict()
-            for typecode in openap.prop.available_aircraft():
-                ac = openap.prop.aircraft(typecode)
-                mtows[typecode.upper()] = ac.get('mtow')
-                mlws[typecode.upper()] = ac.get('mlw')
-            
-            # Map to DataFrame
-            mtow = df[type_col].map(mtows)
-            mlw = df[type_col].map(mlws)
-        # DataFrame with just one type code
-        else:
-            ac = openap.prop.aircraft(df[type_col].iloc[0])
-
-            mtow = [ac.get('mtow')]*len(df)
-            mlw = [ac.get('mlw')]*len(df)
-        
-        return pd.Series(mtow), pd.Series(mlw)
-    
     @staticmethod
     def aerodynamic_properties(df: pd.DataFrame) -> tuple[pd.Series, pd.Series, pd.Series]:
         """
@@ -89,8 +58,8 @@ class Energy:
             df (DataFrame): data with type code
         Returns:
             surface (Series): wing surface area [m2]
-            cd0 (Series): zero-lift drag coefficient
-            k (Series): lift-induced drag factor
+            cd0 (Series): zero-lift drag coefficient [-]
+            k (Series): lift-induced drag factor [-]
         """
 
         # Get correct column name
@@ -135,10 +104,10 @@ class Energy:
             deltaT (float): base temperature shift [deg K or deg C]
         
         Returns:
-            tuple: Temperature (K), Pressure (Pa), Density (kg/m3)
+            tuple: Temperature [K], Pressure [Pa], Density [kg/m3]
         """
         # Convert to [m]
-        altitude = np.array(df.altitude)*0.3048
+        alt = np.array(df.altitude)*ft  # [m]
 
         # Start values
         T0 = np.ones(len(df))*(Tb + deltaT)
@@ -151,7 +120,7 @@ class Energy:
                 return pd.Series(T0), pd.Series(p0), pd.Series(rho0)
             
             # Heigth delta
-            dh = np.minimum(altitude - h0, hb[i + 1] - h0)
+            dh = np.minimum(alt - h0, hb[i + 1] - h0)
             
             # Parameters
             T1 = np.where(dh > 0, T0 + a[i]*dh, T0)
@@ -168,113 +137,7 @@ class Energy:
             T0 = T1
             p0 = p1
             rho0 = rho1
-    
-    @staticmethod
-    def gs_to_tas(df: pd.DataFrame) -> pd.Series:
-        """
-        Convert ground speed to true airspeed
-        Args:
-            df (DataFrame): flight data with track [deg], ground speed [m/s], u- [m/s] and v wind [m/s]
-        Returns:
-            tas (Series): true airspeed [m/s]
-        """
-        gs_u = -np.array(df.groundspeed) * np.sin(np.deg2rad(df.track))
-        gs_v = -np.array(df.groundspeed) * np.cos(np.deg2rad(df.track))
 
-        tas = np.sqrt(np.power(gs_u - df.u, 2), np.power(gs_v - df.v, 2))
-        return pd.Series(tas)
-    
-    @staticmethod
-    def acceleration(df: pd.DataFrame, order: int = 1) -> pd.Series:
-        """
-        Estimate acceleration
-        Args:
-            df (DataFrame): flight data with TAS and dt
-        Returns:
-            acceleration (Series): acceleration estimate
-        """
-        acceleration = 0.
-
-        # First order backward
-        if order == 1:
-            tas_currrent = np.array(df.TAS)
-            t_current = np.array(df.timestamp)
-            tas_prev = np.roll(df.TAS, 1)
-            t_prev = np.roll(df.timestamp, 1)
-
-            acceleration = (tas_currrent - tas_prev) / (t_current - t_prev)
-        # Second order backward
-        elif order == 2:
-            tas_current = np.array(df.TAS)
-            tas_prev = np.roll(df.TAS, 1)
-            tas_2prev = np.roll(df.TAS, 2)
-            t_current = np.array(df.timestamp)
-            t_prev = np.roll(df.timestamp, 1)
-            t_2prev = np.roll(df.timestamp, 2)
-
-            # Probably on works well if dt is constant
-            acceleration = (tas_current - 2*tas_prev + tas_2prev)/np.power(t_current + t_prev + t_2prev, 2)
-
-        return acceleration
-    
-    @staticmethod
-    def drag_estimate(df: pd.DataFrame) -> pd.Series:
-        """
-        Estimate drag
-        Args:
-            df (DataFrame): flight data with mass, density, TAS, wing_surface, cd0, k
-        Returns:
-            D (Series): drag estimation
-        """
-
-        CL = 2*df.mass*g/(df.density * df.TAS*df.TAS * df.wing_surface)
-
-        CD = df.cd0 + df.k * CL*CL
-
-        D = CD * 0.5 * df.density * df.TAS*df.TAS * df.wing_surface
-
-        return pd.Series(D)
-
-    @staticmethod
-    def thrust_estimate(df: pd.DataFrame) -> pd.Series:
-        """
-        Estimate the thrust
-        Args:
-            df (DataFrame): flight data with mass [kg], true airspeed [m/s], acceleration [m/s2], drag force [N] and vertical speed [m/s]
-        Returns:
-            T (Series): thrust force [N]
-        """
-        T = df.mass*g * df.vertical_rate / df.TAS + df.mass * df.acceleration + df.drag
-
-        return pd.Series(T)
-    
-    @staticmethod
-    def work_done(df: pd.DataFrame) -> float:
-        """
-        Compute the work done for the data points in the input DataFrame
-        Args:
-            df (DataFrame): flight data with drag [N], latitude [deg] and longitude [deg]
-        Returns:
-            W (float): work done [Nm]
-        """
-        # Sort in chronological order
-        df = df.sort_values(by='timestamp')
-
-        # Time delta
-        dt = np.roll(df['timestamp'], -1) - np.array(df['timestamp'])
-        dt = np.array(dt, dtype=np.float64) / 1e9
-        dt[-1] = np.nan
-        dt = np.roll(dt, 1)
-
-        # Air distance
-        s = df.TAS*dt
-
-        # Work done
-        W = s*np.array(df.drag)
-        W = np.sum(W[:-1])
-
-        return float(W)
-    
     @staticmethod
     def density_from_temperature(temperature, pressure) -> float:
         """
@@ -283,15 +146,112 @@ class Energy:
         """
         return pressure/(R*temperature)
 
+    @staticmethod
+    def acceleration(df: pd.DataFrame, order: int = 1) -> pd.Series:
+        """
+        Estimate acceleration
+        Args:
+            df (DataFrame): flight data with TAS [kts]
+        Returns:
+            acceleration (Series): acceleration estimate [m/s2]
+        """
+        a = 0.
+        tas = np.array(df.TAS)*kt   # [m/s]
 
-def energy_pipe(flight: Flight):
+        # First order backward
+        if order == 1:
+            t_current = np.array(df.timestamp)
+            tas_prev = np.roll(tas, 1)
+            t_prev = np.roll(df.timestamp, 1)
+
+            a = (tas - tas_prev) / (t_current - t_prev)
+        # Second order backward
+        elif order == 2:
+            tas_prev = np.roll(tas, 1)
+            tas_2prev = np.roll(tas, 2)
+            t_current = np.array(df.timestamp)
+            t_prev = np.roll(df.timestamp, 1)
+            t_2prev = np.roll(df.timestamp, 2)
+
+            # Probably on works well if dt is constant
+            a = (tas - 2*tas_prev + tas_2prev)/np.power(t_current + t_prev + t_2prev, 2)
+
+        return a
+
+    @staticmethod
+    def drag_estimate(df: pd.DataFrame) -> pd.Series:
+        """
+        Estimate drag
+        Args:
+            df (DataFrame): flight data with mass [kg], density [kg/m3], TAS [kts], wing_surface [m2], cd0 [-], k [-]
+        Returns:
+            D (Series): drag estimation [N]
+        """
+
+        tas = np.array(df.tas)*kt   # [m/s]
+
+        CL = 2*df.mass*g/(df.density * tas*tas * df.wing_surface)
+
+        CD = df.cd0 + df.k * CL*CL
+
+        D = CD * 0.5 * df.density * tas*tas * df.wing_surface
+
+        return pd.Series(D)
+
+    @staticmethod
+    def thrust_estimate(df: pd.DataFrame) -> pd.Series:
+        """
+        Estimate the thrust
+        Args:
+            df (DataFrame): flight data with mass [kg], TAS [kts], acceleration [m/s2], drag force [N] and vertical rate [fpm]
+        Returns:
+            T (Series): thrust force [N]
+        """
+        vs = np.array(df.vertical_rate)*ft/60.  # [m/s]
+
+        T = df.mass*g * vs / df.TAS + df.mass * df.acceleration + df.drag
+
+        return pd.Series(T)
+    
+    @staticmethod
+    def work_done(df: pd.DataFrame) -> float:
+        """
+        Compute the work done for a flight segment
+        Args:
+            df (DataFrame): flight data with thrust [N] and TAS [kts]
+        Returns:
+            W (float): work done [Nm]
+        """
+        # Sort in chronological order
+        df = df.sort_values(by='timestamp')
+
+        # Unit conversion
+        tas = np.array(df.TAS)*kt   # [m/s]
+
+        # Time delta
+        dt = np.roll(df.timestamp, -1) - np.array(df.timestamp)
+        dt = np.array(dt, dtype=np.float64) / 1e9
+        dt[-1] = np.nan
+        dt = np.roll(dt, 1)
+
+        # Air distance
+        s = tas*dt
+
+        # Work done
+        W = s*np.array(df.thrust)
+        W = np.sum(W[:-1])
+
+        return float(W)
+
+
+def energy_pipe(flight_segment: Flight):
     """
     0. aero properties, don't have to add to the dataframe or not
     1. get acceleration
     2. drag
     3. thrust
     """
-    df = flight.data
+    df = flight_segment.data
     df['wing_surface'], df['cd0'], df['k'] = Energy.aerodynamic_properties(df)
     _, df['pressure'], _ = Energy.isa(df)
     df['density'] = Energy.density_from_temperature(df.temperature, df.pressure)
