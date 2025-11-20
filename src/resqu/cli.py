@@ -10,7 +10,7 @@ from .data import FlightSet
 )
 @click.option("-v", "--version", help="preprocess version")
 @click.option("--skip", default=False, help="skip already processed flights")
-@click.option("-m", "--method", default='simple', help="presets are [simple, no-wind, wind]")
+@click.option("-m", "--method", default='v0', help="presets are [v0, v1, v2]")
 def preproc_main(jobs, set, version, skip, method):
     from .preprocessor import Preprocessor
     from fastmeteo.source import ArcoEra5
@@ -58,12 +58,12 @@ def preproc_main(jobs, set, version, skip, method):
         )
 
 
-    if method == 'simple':
-        processor.run_pipe(pipe=Preprocessor.simple_pipe)
-    elif method == 'no-wind':
-        processor.run_pipe(pipe=Preprocessor.proc_pipe_no_wind)
-    elif method == 'wind':
-        processor.run_pipe(pipe=Preprocessor.proc_pipe_wind, meteo_grid=processor.meteo_grid)
+    if method == 'v0':
+        processor.run_pipe(pipe=Preprocessor.pipe_v0)
+    elif method == 'v1':
+        processor.run_pipe(pipe=Preprocessor.pipe_v1)
+    elif method == 'v2':
+        processor.run_pipe(pipe=Preprocessor.pipe_v2, meteo_grid=processor.meteo_grid)
 
     # not implemented yet, do we even need it?
     if skip:
@@ -72,7 +72,7 @@ def preproc_main(jobs, set, version, skip, method):
         flight_list = flight_list[proc_mask]
 
 @click.command()
-@click.option('--raw', default=False)
+@click.option('--raw', default=False, is_flag=True)
 @click.option('-i', '--in-dir', prompt='specify directory of preprocessed flights', type=str)
 @click.option('-o', '--out-dir', prompt='specify directory of the output dataset', type=str)
 @click.option('-s', '--set', 'flight_set', type=str)

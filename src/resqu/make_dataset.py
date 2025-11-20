@@ -2,7 +2,7 @@ import pandas as pd
 import numpy as np
 
 from tqdm.contrib.concurrent import process_map
-from tqdm import tqdm
+from tqdm.auto import tqdm
 
 from . import data
 from .data import FlightSet
@@ -11,6 +11,7 @@ from pathlib import Path
 
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import functools
+from typing import List
 
 
 def process_flight_raw(
@@ -44,256 +45,104 @@ def process_flight_raw(
     return
 
 
-def process_flight_agg(fid: str, in_dir: Path, flight_set: FlightSet | None = None):
-    """
-    Aggregated data of a trajectory segment in the fuel window
-    Args:
-        fid: flight id
-        in_dir: where preprocessed flights are stored
-    """
-
-    # if flight_set == FlightSet.FINAL:
-    #     preproc_dir= ind
-    # elif flight_set == FlightSet.RANK:
-    #     preproc_dir = data.data_dir / "flights_rank_preproc"
-    # elif flight_set == FlightSet.TRAIN:
-    #     preproc_dir = data.data_dir / "flights_train_preproc"
-
-    flight_df = pd.read_parquet(in_dir / f"{fid}.parquet")
-    results = []
-    flight_dist = flight_df.distance_km.max()
-    fuel_df = data.get_fuel_id(fid, flight_set)
-    for idx, row in fuel_df.iterrows():
-        start = row.start
-        end = row.end
-
-        seg = flight_df[(flight_df.timestamp >= start) & (flight_df.timestamp <= end)]
-        idx_dist = seg.distance_km.max() - seg.distance_km.min() if len(seg) else np.nan
-        # idx_airdist = seg.airdist.max() - seg.airdist.min() if len(seg) else np.nan
-
-        base_dict = {
-            "idx": idx,
-            "flight_id": fid,
-            "start": start,
-            "end": end,
-            "fuel_kg": row.fuel_kg,
-            "typecode": flight_df.typecode.values[0],
-            "source": flight_df.source.values[0],
-            "full_flight_dist_": flight_dist,
-            "tow_est_kg": flight_df.tow_est_kg.values[0],
-            # (
-            #     flight_df.tow_est_kg.values[0] if not rank else flight.tow_est_kg.mean()
-            # ),
-        }
-
-        if len(seg) < 1:
-            results.append(
-                {
-                    **base_dict,
-                    "latitude": np.nan,
-                    "longitude": np.nan,
-                    "altitude": np.nan,
-                    "groundspeed": np.nan,
-                    "track": np.nan,
-                    "vertical_rate_mean": np.nan,
-                    "mach": np.nan,
-                    "TAS": np.nan,
-                    "CAS": np.nan,
-                    "phase": np.nan,
-                    "compute_gs": np.nan,
-                    "compute_track": np.nan,
-                    "ff_kgs_est": np.nan,
-                    "mass_est": np.nan,
-                    "idx_dist": np.nan,
-                    "groundspeed_std": np.nan,
-                    "vertical_rate_std": np.nan,
-                    "mach_std": np.nan,
-                    "TAS_std": np.nan,
-                    "CAS_std": np.nan,
-                    "ff_kgs_est_std": np.nan,
-                    "mass_est_std": np.nan,
-                    "groundspeed_min": np.nan,
-                    "vertical_rate_min": np.nan,
-                    "mach_min": np.nan,
-                    "TAS_min": np.nan,
-                    "CAS_min": np.nan,
-                    "ff_kgs_est_min": np.nan,
-                    "mass_est_min": np.nan,
-                    "groundspeed_max": np.nan,
-                    "vertical_rate_max": np.nan,
-                    "mach_max": np.nan,
-                    "TAS_max": np.nan,
-                    "CAS_max": np.nan,
-                    "ff_kgs_est_max": np.nan,
-                    "mass_est_max": np.nan,
-                    "groundspeed_median": np.nan,
-                    "vertical_rate_median": np.nan,
-                    "mach_median": np.nan,
-                    "TAS_median": np.nan,
-                    "CAS_median": np.nan,
-                    "ff_kgs_est_median": np.nan,
-                    "mass_est_median": np.nan,
-                    # "idx_airdist": np.nan,
-                }
-            )
-        else:
-            results.append(
-                {
-                    **base_dict,
-                    "latitude": seg.latitude.mean(),
-                    "longitude": seg.longitude.mean(),
-                    "altitude": seg.altitude.mean(),
-                    "groundspeed": seg.groundspeed.mean(),
-                    "track": seg.track.mean(),
-                    "vertical_rate_mean": seg.vertical_rate.mean(),
-                    "mach": seg.mach.mean(),
-                    "TAS": seg.TAS.mean(),
-                    "CAS": seg.CAS.mean(),
-                    "phase": seg.phase.values[0],
-                    "compute_gs": seg.groundspeed.mean(),
-                    "compute_track": seg.track.mean(),
-                    "ff_kgs_est": seg.ff_kgs_est.mean(),
-                    "mass_est": seg.mass_est.mean(),
-                    "idx_dist": idx_dist,
-                    "groundspeed_std": seg.groundspeed.std(),
-                    "vertical_rate_std": seg.vertical_rate.std(),
-                    "mach_std": seg.mach.std(),
-                    "TAS_std": seg.TAS.std(),
-                    "CAS_std": seg.CAS.std(),
-                    "ff_kgs_est_std": seg.ff_kgs_est.std(),
-                    "mass_est_std": seg.mass_est.std(),
-                    "groundspeed_min": seg.groundspeed.min(),
-                    "vertical_rate_min": seg.vertical_rate.min(),
-                    "mach_min": seg.mach.min(),
-                    "TAS_min": seg.TAS.min(),
-                    "CAS_min": seg.CAS.min(),
-                    "ff_kgs_est_min": seg.ff_kgs_est.min(),
-                    "mass_est_min": seg.mass_est.min(),
-                    "groundspeed_max": seg.groundspeed.max(),
-                    "vertical_rate_max": seg.vertical_rate.max(),
-                    "mach_max": seg.mach.max(),
-                    "TAS_max": seg.TAS.max(),
-                    "CAS_max": seg.CAS.max(),
-                    "ff_kgs_est_max": seg.ff_kgs_est.max(),
-                    "mass_est_max": seg.mass_est.max(),
-                    "groundspeed_median": seg.groundspeed.median(),
-                    "vertical_rate_median": seg.vertical_rate.median(),
-                    "mach_median": seg.mach.median(),
-                    "TAS_median": seg.TAS.median(),
-                    "CAS_median": seg.CAS.median(),
-                    "ff_kgs_est_median": seg.ff_kgs_est.median(),
-                    "mass_est_median": seg.mass_est.median(),
-                    # "idx_airdist": idx_airdist,
-                }
-            )
-
-    return pd.DataFrame(results)
-
-
-def process_flight_agg_simple(
-    fid: str, in_dir: Path, flight_set: FlightSet | None = None
+def process_flight_agg(
+    fid: str,
+    in_dir: Path,
+    flight_set: FlightSet | None = None,
+    split_feat: List | pd.Index | str | None = None,
+    split: int = 0,
 ):
     """
-    Aggregated data of a segment in the fuel window, simple version
+    Args:
+        fid: flight_id
+        in_dir: where preprocessed flights are stored
+        flight_set: FlightSet.Train|RANK|FINAL
+        split_feat: features columns you want to split, must be list or Index, if it is str, must be 'all'
+        split: number of even split based on segment time, split=1 will divide the features in to 2 parts
     """
-    flight_df = pd.read_parquet(in_dir / f"{fid}.parquet")
-    fuel_df = data.get_fuel_id(fid, flight_set)
-    results = []
-    # flight_dist = flight_df.distance_km.max()
+    if split_feat is not None and (split is None or split < 1):
+        print("split feature provided but split value is invalid")
+        return None
+    # assert split_feat is not None
+    df = pd.read_parquet(in_dir / f"{fid}.parquet")
+    f_info = data.get_flist_id(
+        fid, flight_set
+    )  # returns a series, because it's only one row
+    info_col = f_info.index.drop(
+        ["origin_name", "destination_name", "origin_icao", "destination_icao"]
+    )
+    fuel = data.get_fuel_id(fid, flight_set)
+    fuel = fuel.merge(
+        f_info[info_col].to_frame().transpose(), how="left", on="flight_id"
+    )
+    t_to = f_info.takeoff
+    t_ld = f_info.landed
+    flight_dur = (t_ld - t_to).total_seconds()
 
-    for idx, row in fuel_df.iterrows():
-        start = row.start
-        end = row.end
+    # assign fixed features
+    fuel = fuel.assign(
+        flight_duration=flight_dur,
+        tow_est_kg=df.tow_est_kg.iloc[0],
+        tau_s=(fuel.start - t_to).dt.total_seconds() / flight_dur,
+        tau_e=(fuel.end - t_to).dt.total_seconds() / flight_dur,
+        full_flight_dist=df.distance_km.max(),
+        seg_dist = np.nan,
+    )
 
-        seg = flight_df[(flight_df.timestamp >= start) & (flight_df.timestamp <= end)]
-        # idx_dist = seg.distance_km.max() - seg.distance_km.min() if len(seg) else np.nan
-        # idx_airdist = seg.airdist.max() - seg.airdist.min() if len(seg) else np.nan
+    # assign fuel idx to flight segments
+    df = df.assign(idx=None)
 
-        base_dict = {
-            "idx": idx,
-            "flight_id": fid,
-            "start": start,
-            "end": end,
-            "fuel_kg": row.fuel_kg,
-            "typecode": flight_df.typecode.values[0],
-            "source": flight_df.source.values[0],
-        }
-        if len(seg) == 0:
-            results.append(
-                {
-                    **base_dict,
-                    "latitude": np.nan,
-                    "longitude": np.nan,
-                    "altitude": np.nan,
-                    "groundspeed": np.nan,
-                    "track": np.nan,
-                    "vertical_rate_mean": np.nan,
-                    "mach": np.nan,
-                    "TAS": np.nan,
-                    "CAS": np.nan,
-                    "phase": np.nan,
-                    "groundspeed_std": np.nan,
-                    "vertical_rate_std": np.nan,
-                    "mach_std": np.nan,
-                    "TAS_std": np.nan,
-                    "CAS_std": np.nan,
-                    "mass_est_std": np.nan,
-                    "groundspeed_min": np.nan,
-                    "vertical_rate_min": np.nan,
-                    "mach_min": np.nan,
-                    "TAS_min": np.nan,
-                    "CAS_min": np.nan,
-                    "mass_est_min": np.nan,
-                    "groundspeed_max": np.nan,
-                    "vertical_rate_max": np.nan,
-                    "mach_max": np.nan,
-                    "TAS_max": np.nan,
-                    "CAS_max": np.nan,
-                    "mass_est_max": np.nan,
-                    "groundspeed_median": np.nan,
-                    "vertical_rate_median": np.nan,
-                    "mach_median": np.nan,
-                    "TAS_median": np.nan,
-                    "CAS_median": np.nan,
-                }
-            )
-        else:
-            results.append(
-                {
-                    **base_dict,
-                    "latitude": seg.latitude.mean(),
-                    "longitude": seg.longitude.mean(),
-                    "altitude": seg.altitude.mean(),
-                    "groundspeed": seg.groundspeed.mean(),
-                    "track": seg.track.mean(),
-                    "vertical_rate_mean": seg.vertical_rate.mean(),
-                    "mach": seg.mach.mean(),
-                    "TAS": seg.TAS.mean(),
-                    "CAS": seg.CAS.mean(),
-                    "phase": seg.phase.values[0],
-                    "groundspeed_std": seg.groundspeed.std(),
-                    "vertical_rate_std": seg.vertical_rate.std(),
-                    "mach_std": seg.mach.std(),
-                    "TAS_std": seg.TAS.std(),
-                    "CAS_std": seg.CAS.std(),
-                    "groundspeed_min": seg.groundspeed.min(),
-                    "vertical_rate_min": seg.vertical_rate.min(),
-                    "mach_min": seg.mach.min(),
-                    "TAS_min": seg.TAS.min(),
-                    "CAS_min": seg.CAS.min(),
-                    "groundspeed_max": seg.groundspeed.max(),
-                    "vertical_rate_max": seg.vertical_rate.max(),
-                    "mach_max": seg.mach.max(),
-                    "TAS_max": seg.TAS.max(),
-                    "CAS_max": seg.CAS.max(),
-                    "groundspeed_median": seg.groundspeed.median(),
-                    "vertical_rate_median": seg.vertical_rate.median(),
-                    "mach_median": seg.mach.median(),
-                    "TAS_median": seg.TAS.median(),
-                    "CAS_median": seg.CAS.median(),
-                }
-            )
-        return results
+    # assign split idx
+    if split:
+        df = df.assign(split=None)
+
+    for i, row in fuel.iterrows():
+        # assign segments to fuel idx
+        mask = (df.timestamp >= row.start) & (df.timestamp <= row.end)
+        df.loc[mask, "idx"] = row.idx
+        fuel.loc[i, 'seg_dist'] = df[mask].distance_km.max() - df[mask].distance_km.min()
+        # split the segments based on time
+        if split:
+            shift = pd.to_timedelta(row.seg_duration / (split + 1), "s")
+            for i in range(split + 1):
+                split_mask = (df.timestamp >= (row.start + i * shift)) & (
+                    df.timestamp < row.start + (i + 1) * shift
+                )
+                df.loc[split_mask, "split"] = i
+
+    agg_feat = df.columns[df.dtypes == "float64"].drop(labels=["tow_est_kg"])
+    if "tow_est_kg" in agg_feat:
+        agg_feat = agg_feat.drop(labels=["tow_est_kg"])
+    cat_feat = ["phase"]
+
+    df_by_idx = df.groupby(["idx"])
+
+    # merge categorical features based on the first value
+    df_cat = df_by_idx[cat_feat].first()
+    fuel = fuel.merge(df_cat, how="left", on="idx")
+
+    if type(split_feat) is str and split_feat == "all":
+        split_feat = agg_feat
+
+    if split:
+        # aggregate data by split
+        df_by_split = df.groupby(["idx", "split"])
+        df_agg_split = (
+            df_by_split[split_feat].agg(["mean", "std"]).unstack(level="split")
+        )
+        df_agg_split.columns = [
+            f"{col[0]}_{col[1]}_{col[2]}" for col in df_agg_split.columns
+        ]
+        fuel = fuel.merge(df_agg_split.reset_index(), how="left", on="idx")
+
+    agg_feat = agg_feat.drop(split_feat) if split_feat is not None else agg_feat
+    if len(agg_feat) > 0:
+        # aggregate data no split
+        df_agg = df_by_idx[agg_feat].agg(["mean", "std"])
+        df_agg.columns = [f"{col[0]}_{col[1]}" for col in df_agg.columns]
+        fuel = fuel.merge(df_agg.reset_index(), how="left", on="idx")
+
+    return fuel
 
 
 def infer_from_dir(dir: Path):
@@ -343,7 +192,9 @@ def run_proc(
 
     fids = [f.stem for f in in_dir.glob("*.parquet")]
 
-    func = functools.partial(process_func, in_dir=in_dir, **kwargs)
+    func = functools.partial(
+        process_func, in_dir=in_dir, flight_set=flight_set, **kwargs
+    )
     all_results = []
     with ProcessPoolExecutor(max_workers=max_workers) as exe:
         futures = {exe.submit(func, fid=fid): fid for fid in fids}
@@ -359,10 +210,18 @@ def run_proc(
 
 
 def make_lgbm_dataset(
-    in_dir: Path, out_dir: Path | None = None, flight_set: FlightSet | None = None
+    in_dir: Path,
+    out_dir: Path | None = None,
+    flight_set: FlightSet | None = None,
+    split_feat: List | pd.Index | str = None,
+    split: int = 0,
 ):
     results = run_proc(
-        process_func=process_flight_agg, in_dir=in_dir, flight_set=flight_set
+        process_func=process_flight_agg,
+        in_dir=in_dir,
+        flight_set=flight_set,
+        split_feat=split_feat,
+        split=split,
     )
     df = pd.concat(results).sort_values(by="idx").reset_index(drop=True)
     if out_dir is not None:

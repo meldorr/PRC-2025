@@ -26,7 +26,7 @@ Also have a `FlightSet` enum to specify the dataset `TRAIN`, `RANK`, or `FINAL`
 Example  
 ```
 from resqu import data
-from resqu.data import FlightSet
+from resqu import FlightSet
 
 fuel_train_data = data.fuel_train_data # getting the fuel_train.parquet
 flight_list_train = data.flight_list_train # getting the flightlist_train.parquet

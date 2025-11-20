@@ -7,14 +7,10 @@ import warnings
 import joblib
 import functools
 
-# import os
-from fastmeteo.source import ArcoEra5
-
 from tqdm.contrib.concurrent import process_map
 
 from . import data
 from .data import FlightSet
-
 import warnings
 
 warnings.filterwarnings(action="ignore")
@@ -34,21 +30,21 @@ class FlightProc(Flight):
         if flight_set is None:
             # warnings.warn(f"Did not provide a flight set")
             self.flight_set = FlightSet.get_set(self.flight_id)
-        self.flight_info = data.get_flight_info(self.flight_id, self.flight_set)
-        self.fuel_data = data.get_fuel_info(self.flight_id, self.flight_set)
+        self.flight_info = data.get_flist_id(self.flight_id, self.flight_set)
+        self.fuel_data = data.get_fuel_id(self.flight_id, self.flight_set)
 
     def add_airport(self):
         # do before resampling
         fid = self.flight_id
-        f_info = data.get_flight_info(fid, self.flight_set)
+        f_info = self.flight_info
         apt_to = data.airport_data[
-            data.airport_data.icao == self.flight_info.origin_icao.iloc[0]
+            data.airport_data.icao == self.flight_info.origin_icao
         ]
         apt_ld = data.airport_data[
-            data.airport_data.icao == self.flight_info.destination_icao.iloc[0]
+            data.airport_data.icao == self.flight_info.destination_icao
         ]
-        t_to = f_info.takeoff.iloc[0]
-        t_ld = f_info.landed.iloc[0]
+        t_to = f_info.takeoff
+        t_ld = f_info.landed
         row_to = {
             "timestamp": t_to,
             "flight_id": fid,
@@ -279,16 +275,16 @@ class FlightProc(Flight):
 
         # fl = self.flight_list.query(f"flight_id=='{flight_id}'")
         fl = self.flight_info
-        origin = fl.origin_icao.iloc[0] if not fl.empty else "UNK"
-        dest = fl.destination_icao.iloc[0] if not fl.empty else "UNK"
+        origin = fl.origin_icao if not fl.empty else "UNK"
+        dest = fl.destination_icao if not fl.empty else "UNK"
         apair = origin + dest
-        tod = fl.takeoff.iloc[0].hour if not fl.empty else np.nan
-        todl = fl.landed.iloc[0].hour if not fl.empty else np.nan
-        doy = fl.takeoff.iloc[0].dayofyear if not fl.empty else np.nan
+        tod = fl.takeoff.hour if not fl.empty else np.nan
+        todl = fl.landed.hour if not fl.empty else np.nan
+        doy = fl.takeoff.dayofyear if not fl.empty else np.nan
 
         # Safe aircraft tow lookup
         try:
-            tow_row = data.ac_tows.query(f"ac=='{typecode}'").iloc[0]
+            tow_row = data.ac_tows.query(f"aircraft_type=='{typecode}'").iloc[0]
             min_tow = tow_row.min_tow_ch_set
             max_tow = tow_row.max_tow_ch_set
             m_tow = tow_row.m_tow
@@ -381,7 +377,7 @@ class FlightProc(Flight):
     def est_dist(self):
         # f = self.cumulative_distance()
         # f = f.assign(distance_km=lambda x: x.cumdist * openap.aero.nm / 1000)
-        return self.cumulative_distance().assign(
+        return self.cumulative_distance(compute_gs=False, compute_track=False).assign(
             distance_km=lambda x: x.cumdist * openap.aero.nm / 1000
         )
 
@@ -439,6 +435,12 @@ class FlightProc(Flight):
             mask &= ~seg_mask
         self.data.loc[mask, ["TAS"]] = self.data.compute_TAS[mask]
         return self
+    
+    def drop_unused_cols(self):
+        target_col = ["x", "y", "track_unwrapped"]
+        drop_col = self.data.columns[self.data.columns.isin(target_col)]
+        self.data = self.data.drop(columns=drop_col)
+        return self
 
 
 class Preprocessor:
@@ -476,14 +478,13 @@ class Preprocessor:
         self.preproc_dir = data.data_dir / preproc_dir
         self.preproc_dir.mkdir(exist_ok=True)
         self.meteo_grid = None
-        self.mass_est_model = None
 
     def set_meteo_grid(self, grid):
         self.meteo_grid = grid
         return self
 
     @staticmethod
-    def proc_pipe_wind(fid, flight_set, preproc_dir, meteo_grid):
+    def pipe_v2(fid, flight_set, preproc_dir, meteo_grid):
         df = data.get_raw_df(fid, flight_set)
         flight = FlightProc(df, flight_set)
         (
@@ -512,7 +513,7 @@ class Preprocessor:
         return True
 
     @staticmethod
-    def proc_pipe_no_wind(fid, flight_set, preproc_dir):
+    def pipe_v1(fid, flight_set, preproc_dir):
         df = data.get_raw_df(fid, flight_set)
         flight = FlightProc(df, flight_set)
         (
@@ -532,9 +533,6 @@ class Preprocessor:
             .phases()
             .est_dist()
             .tas_from_mach_cas()
-            # .get_wind(self.meteo_grid)
-            # .tas_from_wind()
-            # .fill_tas_outside_window()
             .estimate_mass_24_chgpt()
             .est_ff()
             .to_parquet(preproc_dir / f"{fid}.parquet")
@@ -542,7 +540,7 @@ class Preprocessor:
         return True
 
     @staticmethod
-    def simple_pipe(
+    def pipe_v0(
         fid,
         flight_set,
         preproc_dir,
@@ -559,9 +557,13 @@ class Preprocessor:
                 track=17,
             )
             .resample("1s", projection="lcc")
-            .ts()
             .phases()
+            .ts()
+            .est_dist()
             .tas_from_mach_cas()
+            .estimate_mass_24_chgpt()
+            .est_ff()
+            .drop_unused_cols()
             .to_parquet(preproc_dir / f"{fid}.parquet")
         )
         return True
@@ -573,7 +575,7 @@ class Preprocessor:
         """
         fids = self.flight_list.flight_id
         if pipe is None:
-            pipe = type(self).simple_pipe
+            pipe = type(self).pipe_v0
         pipe = functools.partial(
             pipe, flight_set=self.flight_set, preproc_dir=self.preproc_dir, **kwargs
         )

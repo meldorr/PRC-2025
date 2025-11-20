@@ -19,10 +19,10 @@ if (data_dir / "fuel_train_updated.parquet").exists():
 else:
     fuel_train_data = pd.read_parquet(data_dir / "fuel_train.parquet")
     fuel_train_data = fuel_train_data.assign(
-        deltat=(fuel_train_data.end - fuel_train_data.start).dt.total_seconds()
+        seg_duration=(fuel_train_data.end - fuel_train_data.start).dt.total_seconds()
     )
     fuel_train_data = fuel_train_data.assign(
-        ff_kgs=fuel_train_data.fuel_kg / fuel_train_data.deltat
+        ff_kgs=fuel_train_data.fuel_kg / fuel_train_data.seg_duration
     )
     fuel_train_data.to_parquet(data_dir / "fuel_train_updated.parquet")
 
@@ -31,7 +31,7 @@ if (data_dir / "fuel_rank_updated.parquet").exists():
 else:
     fuel_rank_data = pd.read_parquet(data_dir / "fuel_rank_submission.parquet")
     fuel_rank_data = fuel_rank_data.assign(
-        deltat=(fuel_rank_data.end - fuel_rank_data.start).dt.total_seconds(),
+        seg_duration=(fuel_rank_data.end - fuel_rank_data.start).dt.total_seconds(),
         ff_kgs=None,
     )
     fuel_rank_data.to_parquet(data_dir / "fuel_rank_updated.parquet")
@@ -41,7 +41,7 @@ if (data_dir / "fuel_final_updated.parquet").exists():
 else:
     fuel_final_data = pd.read_parquet(data_dir / "fuel_final_submission.parquet")
     fuel_final_data = fuel_final_data.assign(
-        deltat=(fuel_final_data.end - fuel_final_data.start).dt.total_seconds(),
+        seg_duration=(fuel_final_data.end - fuel_final_data.start).dt.total_seconds(),
         ff_kgs=None,
     )
     fuel_final_data.to_parquet(data_dir / "fuel_final_updated.parquet")
@@ -51,7 +51,7 @@ flight_list_train = pd.read_parquet(data_dir / "flightlist_train.parquet")
 flight_list_rank = pd.read_parquet(data_dir / "flightlist_rank.parquet")
 flight_list_final = pd.read_parquet(data_dir / "flightlist_final.parquet")
 
-ac_tows = pd.read_csv(data_dir / "ac_tows.csv")
+ac_tows = pd.read_csv(data_dir / "ac_tows.csv").rename(columns={"ac": "aircraft_type"})
 
 
 class FlightSet(Enum):
@@ -146,7 +146,7 @@ def get_flist_id(fid, flight_set: FlightSet | None = None):
     else:
         warnings.warn(f"flight {fid} not found in train, rank, and final!!!!")
         return None
-    return f_info
+    return f_info.squeeze()
 
 
 def get_fuel_id(fid, flight_set: FlightSet | None = None):

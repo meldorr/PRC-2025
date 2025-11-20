@@ -236,7 +236,7 @@ def plot_pred_result(pred, true, desc=None, bins=100, ax=None, scatter=False):
 
     metric_text = f"RMSE: {rmse(true, pred):4f}\nR2: {r2_score(true, pred):4f}"
 
-    title = "Prediction Historgram Result"
+    title = "Prediction Historgram"
     if desc is not None:
         title = title + f": {desc}"
     ax.set_title(title + f"\n{metric_text}")
