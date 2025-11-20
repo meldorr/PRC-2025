@@ -378,6 +378,24 @@ class FlightProc(Flight):
 
         return self.assign(tow_est_kg=mass)
 
+    def est_mass_timeflown(self):
+        """
+        Estimate the mass, based on time flown and maximum take-off and landing weight
+        """
+        actype = self.data.typecode.iloc[0]
+        ac = openap.prop.aircraft(actype.lower())
+        mtow = ac.get('mtow')
+        mlw = ac.get('mlw')
+
+        t_to = self.flight_info.takeoff.iloc[0]
+        t_ld = self.flight_info.landed.iloc[0]
+
+        p_flown = (self.data.timestamp - t_to).dt.total_seconds() / (t_ld - t_to).total_seconds()
+
+        mass = mtow - p_flown * (mtow - mlw)
+
+        return self.assign(mass_timeflown_kg=mass)
+
     def est_dist(self):
         # f = self.cumulative_distance()
         # f = f.assign(distance_km=lambda x: x.cumdist * openap.aero.nm / 1000)
