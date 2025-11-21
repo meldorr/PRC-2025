@@ -11,6 +11,9 @@ from tqdm.contrib.concurrent import process_map
 
 from . import data
 from .data import FlightSet
+
+from .energy import Energy
+
 import warnings
 
 warnings.filterwarnings(action="ignore")
@@ -374,6 +377,24 @@ class FlightProc(Flight):
 
         return self.assign(tow_est_kg=mass)
 
+    def est_mass_timeflown(self):
+        """
+        Estimate the mass, based on time flown and maximum take-off and landing weight
+        """
+        actype = self.data.typecode.iloc[0]
+        ac = openap.prop.aircraft(actype.lower())
+        mtow = ac.get('mtow')
+        mlw = ac.get('mlw')
+
+        t_to = self.flight_info.takeoff.iloc[0]
+        t_ld = self.flight_info.landed.iloc[0]
+
+        p_flown = (self.data.timestamp - t_to).dt.total_seconds() / (t_ld - t_to).total_seconds()
+
+        mass = mtow - p_flown * (mtow - mlw)
+
+        return self.assign(mass_timeflown_kg=mass)
+
     def est_dist(self):
         # f = self.cumulative_distance()
         # f = f.assign(distance_km=lambda x: x.cumdist * openap.aero.nm / 1000)
@@ -436,10 +457,14 @@ class FlightProc(Flight):
         self.data.loc[mask, ["TAS"]] = self.data.compute_TAS[mask]
         return self
     
-    def drop_unused_cols(self):
-        target_col = ["x", "y", "track_unwrapped"]
-        drop_col = self.data.columns[self.data.columns.isin(target_col)]
-        self.data = self.data.drop(columns=drop_col)
+    def energy(self):
+        self.data['wing_surface'], self.data['cd0'], self.data['k'] = Energy.aerodynamic_properties(self.data.typecode)
+        _, self.data['pressure'], _ = Energy.isa(self.data.altitude)
+        self.data['density'] = Energy.density_from_temperature(self.data.temperature, self.data.pressure)
+        self.data['drag'] = Energy.drag_estimate(self.data.TAS, self.data.mass_timeflown_kg, self.data.density,
+                                                 self.data.wing_surface, self.data.cd0, self.data.k)
+        self.data['acceleration'] = Energy.acceleration(self.data.TAS, self.data.timestamp)
+        self.data['thrust'] = Energy.thrust_estimate(self.data.vertical_rate, self.data.mass_timeflown_kg, self.data.TAS, self.data.acceleration, self.data.drag)
         return self
 
 
