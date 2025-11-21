@@ -51,68 +51,63 @@ gamma = 1.4     # [-]
 
 class Energy:
     @staticmethod
-    def aerodynamic_properties(df: pd.DataFrame) -> tuple[pd.Series, pd.Series, pd.Series]:
+    def aerodynamic_properties(typecode: pd.Series) -> tuple[pd.Series, pd.Series, pd.Series]:
         """
         Get relevant areodynamic properties
         Args:
-            df (DataFrame): data with type code
+            typecode (Series): aircraft type code
         Returns:
             surface (Series): wing surface area [m2]
             cd0 (Series): zero-lift drag coefficient [-]
             k (Series): lift-induced drag factor [-]
         """
 
-        # Get correct column name
-        type_col = 'typecode' if 'typecode' in df.columns else 'aircraft_type'
-
         # DataFrame with multiple type codes
-        if len(df[type_col].unique()) > 1:
+        if len(typecode.unique()) > 1:
             # Collect relevant parameters
             surfaces = dict()
             cd0s = dict()
             ks = dict()
-            for typecode in openap.prop.available_aircraft():
-                ac = openap.prop.aircraft(typecode)
-                surfaces[typecode.upper()] = ac.get('wing').get('area')
+            for actype in openap.prop.available_aircraft():
+                ac = openap.prop.aircraft(actype)
+                surfaces[actype.upper()] = ac.get('wing').get('area')
                 if 'drag' in ac.keys():
-                    cd0s[typecode.upper()] = ac.get('drag').get('cd0')
-                    ks[typecode.upper()] = ac.get('drag').get('k')
-                else:
-                    print(typecode)
+                    cd0s[actype.upper()] = ac.get('drag').get('cd0')
+                    ks[actype.upper()] = ac.get('drag').get('k')
             
             # Map to DataFrame
-            surface = df[type_col].map(surfaces)
-            cd0 = df[type_col].map(cd0s)
-            k = df[type_col].map(ks)
+            surface = typecode.map(surfaces)
+            cd0 = typecode.map(cd0s)
+            k = typecode.map(ks)
         # DataFrame with just one type code
         else:
-            ac = openap.prop.aircraft(df[type_col].iloc[0])
+            ac = openap.prop.aircraft(typecode.iloc[0])
 
-            surface = [ac.get('wing').get('area')]*len(df)
-            cd0 = [ac.get('drag').get('cd0') if 'drag' in ac.keys() else np.nan]*len(df)
-            k = [ac.get('drag').get('k') if 'drag' in ac.keys() else np.nan]*len(df)
+            surface = [ac.get('wing').get('area')]*len(typecode)
+            cd0 = [ac.get('drag').get('cd0') if 'drag' in ac.keys() else np.nan]*len(typecode)
+            k = [ac.get('drag').get('k') if 'drag' in ac.keys() else np.nan]*len(typecode)
         
         return pd.Series(surface), pd.Series(cd0), pd.Series(k)
     
     @staticmethod
-    def isa(df: pd.DataFrame, deltaT: float = 0.) -> tuple[pd.Series, pd.Series, pd.Series]:
+    def isa(alt: pd.Series, deltaT: float = 0.) -> tuple[pd.Series, pd.Series, pd.Series]:
         """
         International Standard Atmosphere (ISA)
 
         Parameters:
-            df (DataFrame): flight data with altitude [ft]
+            alt (Series): altitude [ft]
             deltaT (float): base temperature shift [deg K or deg C]
         
         Returns:
             tuple: Temperature [K], Pressure [Pa], Density [kg/m3]
         """
         # Convert to [m]
-        alt = np.array(df.altitude)*ft  # [m]
+        alt = np.array(alt)*ft  # [m]
 
         # Start values
-        T0 = np.ones(len(df))*(Tb + deltaT)
-        p0 = np.ones(len(df))*pb
-        rho0 = np.ones(len(df))*rhob
+        T0 = np.ones(len(alt))*(Tb + deltaT)
+        p0 = np.ones(len(alt))*pb
+        rho0 = np.ones(len(alt))*rhob
 
         for i, h0 in enumerate(hb):
             # Reached the mesopause
@@ -141,95 +136,113 @@ class Energy:
     @staticmethod
     def density_from_temperature(temperature, pressure) -> float:
         """
-        first get pressure from baro alt -> based on isa
-        get rho from pressure and temperature
+        Ideal gas law
+        Args:
+            temperature: Temperature [K]
+            pressure: Pressure [Pa]
+        Returns:
+            density [kg/m3]
         """
         return pressure/(R*temperature)
 
     @staticmethod
-    def acceleration(df: pd.DataFrame, order: int = 1) -> pd.Series:
+    def acceleration(tas: pd.Series, timestamp: pd.Series, order: int = 1) -> pd.Series:
         """
         Estimate acceleration
         Args:
-            df (DataFrame): flight data with TAS [kts]
+            tas (Series): TAS [kts]
+            timestamp (Series): Time stamps
+            order (int): Order of finite difference
         Returns:
             acceleration (Series): acceleration estimate [m/s2]
         """
         a = 0.
-        tas = np.array(df.TAS)*kt   # [m/s]
+        tas = np.array(tas)*kt   # [m/s]
 
         # First order backward
         if order == 1:
-            t_current = np.array(df.timestamp)
+            t_current = np.array(timestamp)
             tas_prev = np.roll(tas, 1)
-            t_prev = np.roll(df.timestamp, 1)
+            t_prev = np.roll(timestamp, 1)
 
-            a = (tas - tas_prev) / (t_current - t_prev)
+            a = (tas - tas_prev) / (t_current - t_prev).astype('timedelta64[s]').astype('float64')
+            a[0] = np.nan
         # Second order backward
         elif order == 2:
             tas_prev = np.roll(tas, 1)
             tas_2prev = np.roll(tas, 2)
-            t_current = np.array(df.timestamp)
-            t_prev = np.roll(df.timestamp, 1)
-            t_2prev = np.roll(df.timestamp, 2)
+            t_current = np.array(timestamp)
+            t_prev = np.roll(timestamp, 1)
+            t_2prev = np.roll(timestamp, 2)
 
             # Probably on works well if dt is constant
             a = (tas - 2*tas_prev + tas_2prev)/np.power(t_current + t_prev + t_2prev, 2)
+            a[0] = np.nan
+            a[1] = np.nan
 
         return a
 
     @staticmethod
-    def drag_estimate(df: pd.DataFrame) -> pd.Series:
+    def drag_estimate(tas: pd.Series, mass: pd.Series, density: pd.Series,
+                      wing_surface: pd.Series, cd0: pd.Series, k: pd.Series) -> pd.Series:
         """
         Estimate drag
         Args:
-            df (DataFrame): flight data with mass [kg], density [kg/m3], TAS [kts], wing_surface [m2], cd0 [-], k [-]
+            tas (Series): True airspeed [kts]
+            mass (Series): Mass [kg]
+            density (Series): Density [kg/m3]
+            wing_surface (Series): Wing surface area [m2]
+            cd0 (Series): Zero-lift drag coefficient [-]
+            k (Series): Lift-induced drag factor [-]
         Returns:
             D (Series): drag estimation [N]
         """
 
-        tas = np.array(df.tas)*kt   # [m/s]
+        tas = np.array(tas)*kt   # [m/s]
 
-        CL = 2*df.mass*g/(df.density * tas*tas * df.wing_surface)
+        CL = 2*mass*g/(density * tas*tas * wing_surface)
 
-        CD = df.cd0 + df.k * CL*CL
+        CD = cd0 + k * CL*CL
 
-        D = CD * 0.5 * df.density * tas*tas * df.wing_surface
+        D = CD * 0.5 * density * tas*tas * wing_surface
 
         return pd.Series(D)
 
     @staticmethod
-    def thrust_estimate(df: pd.DataFrame) -> pd.Series:
+    def thrust_estimate(vertical_rate: pd.Series, mass: pd.Series, tas: pd.Series, acceleration: pd.Series, drag: pd.Series) -> pd.Series:
         """
         Estimate the thrust
         Args:
-            df (DataFrame): flight data with mass [kg], TAS [kts], acceleration [m/s2], drag force [N] and vertical rate [fpm]
+            vertical_rate (Series): Vertical rate [fpm]
+            mass (Series): Mass [kg]
+            tas (Series): True airspeed [kts]
+            acceleration (Series): Acceleration [m/s2]
+            drag (Series): Drag force [N]
         Returns:
             T (Series): thrust force [N]
         """
-        vs = np.array(df.vertical_rate)*ft/60.  # [m/s]
+        vs = np.array(vertical_rate)*ft/60.  # [m/s]
 
-        T = df.mass*g * vs / df.TAS + df.mass * df.acceleration + df.drag
+        T = mass*g * vs / tas + mass * acceleration + drag
 
         return pd.Series(T)
     
     @staticmethod
-    def work_done(df: pd.DataFrame) -> float:
+    def work_done(thrust: pd.Series, tas: pd.Series, timestamp: pd.Series) -> float:
         """
         Compute the work done for a flight segment
         Args:
-            df (DataFrame): flight data with thrust [N] and TAS [kts]
+            thrust (Series): Thrust force [N]
+            tas (Series): True airspeed [kts]
+            timestamp (Series): Time stamps
         Returns:
             W (float): work done [Nm]
         """
-        # Sort in chronological order
-        df = df.sort_values(by='timestamp')
-
         # Unit conversion
-        tas = np.array(df.TAS)*kt   # [m/s]
+        tas = np.array(tas)*kt   # [m/s]
 
         # Time delta
-        dt = np.roll(df.timestamp, -1) - np.array(df.timestamp)
+        dt = np.roll(timestamp, -1) - np.array(timestamp)
         dt = np.array(dt, dtype=np.float64) / 1e9
         dt[-1] = np.nan
         dt = np.roll(dt, 1)
@@ -238,7 +251,7 @@ class Energy:
         s = tas*dt
 
         # Work done
-        W = s*np.array(df.thrust)
+        W = s*np.array(thrust)
         W = np.sum(W[:-1])
 
         return float(W)
