@@ -543,8 +543,8 @@ class Preprocessor:
         flight = FlightProc(df, flight_set)
         (
             flight.add_airport()
-            .interp_lla()
-            .estimate_missing_sparse_cluster()
+            # .interp_lla()
+            # .estimate_missing_sparse_cluster()
             .filter(
                 altitude=17,
                 latitude=17,

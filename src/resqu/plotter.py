@@ -114,16 +114,14 @@ def vis_rank_flight(f, include_airport=True, plot_source=True):
         fid = f.flight_id.iloc[0]
         f_df = f
 
-    # window = rank_fuel_segs_by_id[fid]
     window = data.get_fuel_id(fid, FlightSet.RANK)
     fig, axs = vis_flight(f_df, window, plot_source=plot_source)
 
     if include_airport:
-        # f_info = metadata.flight_list_rank[metadata.flight_list_rank.flight_id==fid]
-        f_info = data.get_flist(fid, FlightSet.RANK)
-        apt_o = data.airport_data[data.airport_data.icao == f_info.origin_icao.iloc[0]]
+        f_info = data.get_flist_id(fid, FlightSet.RANK)
+        apt_o = data.airport_data[data.airport_data.icao == f_info.origin_icao]
         apt_d = data.airport_data[
-            data.airport_data.icao == f_info.destination_icao.iloc[0]
+            data.airport_data.icao == f_info.destination_icao
         ]
         t_takeoff = f_info.takeoff
         t_landing = f_info.landed
@@ -149,9 +147,9 @@ def vis_train_flight(f, include_airport=True, plot_source=True):
 
     if include_airport:
         f_info = data.get_flist_id(fid, FlightSet.TRAIN)
-        apt_o = data.airport_data[data.airport_data.icao == f_info.origin_icao.iloc[0]]
+        apt_o = data.airport_data[data.airport_data.icao == f_info.origin_icao]
         apt_d = data.airport_data[
-            data.airport_data.icao == f_info.destination_icao.iloc[0]
+            data.airport_data.icao == f_info.destination_icao
         ]
         t_takeoff = f_info.takeoff
         t_landing = f_info.landed
@@ -177,9 +175,9 @@ def vis_final_flight(f, include_airport=True, plot_source=True):
 
     if include_airport:
         f_info = data.get_flist_id(fid, FlightSet.FINAL)
-        apt_o = data.airport_data[data.airport_data.icao == f_info.origin_icao.iloc[0]]
+        apt_o = data.airport_data[data.airport_data.icao == f_info.origin_icao]
         apt_d = data.airport_data[
-            data.airport_data.icao == f_info.destination_icao.iloc[0]
+            data.airport_data.icao == f_info.destination_icao
         ]
         t_takeoff = f_info.takeoff
         t_landing = f_info.landed
