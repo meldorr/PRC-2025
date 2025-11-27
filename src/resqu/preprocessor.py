@@ -212,6 +212,14 @@ class FlightProc(Flight):
         return self.assign(
             ts=(self.data.timestamp - self.data.timestamp.iloc[0]).dt.total_seconds()
         )
+    
+    def tas_from_gs(self):
+        tas = self.data.TAS.values
+        tas[np.where(np.isnan(tas))] = self.data.groundspeed.values[np.where(np.isnan(tas))]
+        alt = self.data.altitude.values
+        mach = openap.aero.tas2mach(tas * openap.aero.kts, alt * openap.aero.ft)
+        cas = openap.aero.tas2cas(tas * openap.aero.kts, alt * openap.aero.ft)
+        return self.assign(mach=mach, CAS=cas, TAS=tas)
 
     def tas_from_mach_cas(self):
         tas_orig = self.data.TAS.values
@@ -221,7 +229,7 @@ class FlightProc(Flight):
         tas = tas_orig
 
         # fill tas with cas
-        mask = np.isnan(tas_orig) & ~np.isnan(cas_orig)
+        mask = np.isnan(tas_orig) & ~np.isnan(cas_orig) & (cas_orig < 600)
         tas[mask] = (
             openap.aero.cas2tas(
                 cas_orig[mask] * openap.aero.kts, alt[mask] * openap.aero.ft
@@ -237,14 +245,14 @@ class FlightProc(Flight):
         # fill tas with gs
         tas[np.isnan(tas)] = self.data.groundspeed.values[np.isnan(tas)]
 
-        return self.assign(TAS=tas)
+        # return self.assign(TAS=tas)
         # calc mach and cas (Maybe we don't care about them?)
-        # mach = openap.aero.tas2mach(tas * openap.aero.kts, alt * openap.aero.ft)
-        # cas = (
-        #     openap.aero.tas2cas(tas * openap.aero.kts, alt * openap.aero.ft)
-        #     / openap.aero.kts
-        # )
-        # return self.assign(mach=mach, CAS=cas, TAS=tas)
+        mach = openap.aero.tas2mach(tas * openap.aero.kts, alt * openap.aero.ft)
+        cas = (
+            openap.aero.tas2cas(tas * openap.aero.kts, alt * openap.aero.ft)
+            / openap.aero.kts
+        )
+        return self.assign(mach=mach, CAS=cas, TAS=tas)
 
     def estimate_mass_24_chgpt(self):
         # Load model and data
@@ -327,7 +335,7 @@ class FlightProc(Flight):
                         if not df_cruise.empty
                         else 0
                     ),
-                    "distance": df.distance.max() if "distance" in df else np.nan,
+                    "distance": df.distance_km.max() if "distance_km" in df else np.nan,
                     "mean_cruise_altitude": safe_stat(df_cruise.altitude, np.mean),
                     "mean_cruise_tas": safe_stat(df_cruise.TAS, np.mean),
                     "mean_climb_tas": safe_stat(df_climb.TAS, np.mean),
@@ -383,13 +391,15 @@ class FlightProc(Flight):
         """
         actype = self.data.typecode.iloc[0]
         ac = openap.prop.aircraft(actype.lower())
-        mtow = ac.get('mtow')
-        mlw = ac.get('mlw')
+        mtow = ac.get("mtow")
+        mlw = ac.get("mlw")
 
         t_to = self.flight_info.takeoff.iloc[0]
         t_ld = self.flight_info.landed.iloc[0]
 
-        p_flown = (self.data.timestamp - t_to).dt.total_seconds() / (t_ld - t_to).total_seconds()
+        p_flown = (self.data.timestamp - t_to).dt.total_seconds() / (
+            t_ld - t_to
+        ).total_seconds()
 
         mass = mtow - p_flown * (mtow - mlw)
 
@@ -437,10 +447,17 @@ class FlightProc(Flight):
         #     f_df.TAS.isna()
         # ]  # this does not work after resampling
         del vg, dt, vgx, vgy, vax, vay, va
-
+        alt = self.data.altitude
+        compute_mach = openap.aero.tas2mach(compute_tas * openap.aero.kts, alt * openap.aero.ft)
+        compute_cas = (
+            openap.aero.tas2cas(compute_tas * openap.aero.kts, alt * openap.aero.ft)
+            / openap.aero.kts
+        )
         return self.assign(
             # airdist=airdist.cumsum() / 1000,
             compute_TAS=compute_tas,
+            compute_mach = compute_mach,
+            compute_CAS = compute_cas,
         )
 
     def fill_tas_outside_window(self):
@@ -456,16 +473,49 @@ class FlightProc(Flight):
             mask &= ~seg_mask
         self.data.loc[mask, ["TAS"]] = self.data.compute_TAS[mask]
         return self
-    
+
+    def drop_unused_cols(self):
+        target_col = ["x", "y", "track_unwrapped"]
+        actual_col = [col for col in target_col if col in self.data.columns]
+        return self.drop(columns=actual_col)
+
     def energy(self):
-        self.data['wing_surface'], self.data['cd0'], self.data['k'] = Energy.aerodynamic_properties(self.data.typecode)
-        _, self.data['pressure'], _ = Energy.isa(self.data.altitude)
-        self.data['density'] = Energy.density_from_temperature(self.data.temperature, self.data.pressure)
-        self.data['drag'] = Energy.drag_estimate(self.data.TAS, self.data.mass_timeflown_kg, self.data.density,
-                                                 self.data.wing_surface, self.data.cd0, self.data.k)
-        self.data['acceleration'] = Energy.acceleration(self.data.TAS, self.data.timestamp)
-        self.data['thrust'] = Energy.thrust_estimate(self.data.vertical_rate, self.data.mass_timeflown_kg, self.data.TAS, self.data.acceleration, self.data.drag)
+        self.data["wing_surface"], self.data["cd0"], self.data["k"] = (
+            Energy.aerodynamic_properties(self.data.typecode)
+        )
+        _, self.data["pressure"], _ = Energy.isa(self.data.altitude)
+        self.data["density"] = Energy.density_from_temperature(
+            self.data.temperature, self.data.pressure
+        )
+        self.data["drag"] = Energy.drag_estimate(
+            self.data.TAS,
+            self.data.mass_timeflown_kg,
+            self.data.density,
+            self.data.wing_surface,
+            self.data.cd0,
+            self.data.k,
+        )
+        self.data["acceleration"] = Energy.acceleration(
+            self.data.TAS, self.data.timestamp
+        )
+        self.data["thrust"] = Energy.thrust_estimate(
+            self.data.vertical_rate,
+            self.data.mass_timeflown_kg,
+            self.data.TAS,
+            self.data.acceleration,
+            self.data.drag,
+        )
         return self
+    
+    def mach_CAS_from_compute_TAS(self):
+        tas = self.data.compute_TAS
+        alt = self.data.altitude
+        mach = openap.aero.tas2mach(tas * openap.aero.kts, alt * openap.aero.ft)
+        cas = (
+            openap.aero.tas2cas(tas * openap.aero.kts, alt * openap.aero.ft)
+            / openap.aero.kts
+        )
+        return self.assign(compute_mach=mach, compute_CAS=cas)
 
 
 class Preprocessor:
@@ -570,22 +620,34 @@ class Preprocessor:
         flight_set,
         preproc_dir,
     ):
-        df = data.get_raw_df(fid, flight_set)
+        df = data.get_rawraw_df(fid, flight_set)
         flight = FlightProc(df, flight_set)
         (
-            flight.filter(
-                altitude=17,
-                latitude=17,
-                longitude=17,
-                vertical_rate=3,
-                groundspeed=5,
-                track=17,
-            )
+            flight.filter()
             .resample("1s", projection="lcc")
             .phases()
             .ts()
             .est_dist()
             .tas_from_mach_cas()
+            .estimate_mass_24_chgpt()
+            .est_ff()
+            .drop_unused_cols()
+            .to_parquet(preproc_dir / f"{fid}.parquet")
+        )
+        return True
+
+    @staticmethod
+    def pipe_best(fid, flight_set, preproc_dir,
+                  ):
+        df = data.get_rawraw_df(fid, flight_set)
+        flight = FlightProc(df, flight_set)
+        (
+            flight.filter()
+            .resample("1s", projection="lcc")
+            .phases()
+            .ts()
+            .est_dist()
+            .tas_from_gs()
             .estimate_mass_24_chgpt()
             .est_ff()
             .drop_unused_cols()

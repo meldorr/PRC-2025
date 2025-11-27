@@ -1,7 +1,6 @@
 import pandas as pd
 import numpy as np
 
-from tqdm.contrib.concurrent import process_map
 from tqdm.auto import tqdm
 
 from . import data
@@ -31,39 +30,32 @@ def process_flight_raw(
     """
     out_dir.mkdir(exist_ok=True)
 
-    flight_df = pd.read_parquet(in_dir / f"{fid}.parquet")
-    fuel_df = data.get_fuel_id(fid, flight_set)
-    results = []
-    # flight_dist = flight_df.distance_km.max()
-    for idx, row in fuel_df.iterrows():
+    df = pd.read_parquet(in_dir / f"{fid}.parquet")
+    fuel = data.get_fuel_id(fid, flight_set)
+
+    df = df.assign(idx=None)
+    for _, row in fuel.iterrows():
         start = row.start
         end = row.end
 
-        seg = flight_df[(flight_df.timestamp >= start) & (flight_df.timestamp <= end)]
-        results.append(seg.merge(pd.DataFrame([row]), on="flight_id", how="left"))
-    pd.concat(results).to_parquet(out_dir / f"{fid}.parquet")
+        seg_mask = (df.timestamp >= start) & (df.timestamp <= end)
+        df.loc[seg_mask, 'idx'] = row.idx
+    df[df.idx.notna()].reset_index(drop=True).to_parquet(out_dir / f"{fid}.parquet")
     return
-
 
 def process_flight_agg(
     fid: str,
     in_dir: Path,
     flight_set: FlightSet | None = None,
     agg_funcs: List = ["mean", "std"],
-    split_feat: List | pd.Index | str | None = None,
-    split: int = 0,
 ):
     """
     Args:
         fid: flight_id
         in_dir: where preprocessed flights are stored
         flight_set: FlightSet.Train|RANK|FINAL
-        split_feat: features columns you want to split, must be list or Index, if it is str, must be 'all'
-        split: number of even split based on segment time, split=1 will divide the features in to 2 parts
+        agg_funcs: function to be passed to DataFrame.GroupBy.agg
     """
-    if split_feat is not None and (split is None or split < 1):
-        print("split feature provided but split value is invalid")
-        return None
 
     df = pd.read_parquet(in_dir / f"{fid}.parquet")
     f_info = data.get_flist_id(
@@ -93,10 +85,6 @@ def process_flight_agg(
     # assign fuel idx to flight segments
     df = df.assign(idx=None)
 
-    # assign split idx
-    if split:
-        df = df.assign(split=None)
-
     for i, row in fuel.iterrows():
         # assign segments to fuel idx
         mask = (df.timestamp >= row.start) & (df.timestamp <= row.end)
@@ -104,6 +92,59 @@ def process_flight_agg(
         fuel.loc[i, "seg_dist"] = (
             df[mask].distance_km.max() - df[mask].distance_km.min()
         )
+
+    agg_feat = df.columns[df.dtypes == "float64"].drop(labels=["tow_est_kg"])
+
+    cat_feat = ["phase"]
+
+    df_by_idx = df.groupby(["idx"])
+
+    # merge categorical features based on the first value
+    df_cat = df_by_idx[cat_feat].first()
+    fuel = fuel.merge(df_cat, how="left", on="idx")
+
+    if len(agg_feat) > 0:
+        # aggregate data no split
+        df_agg = df_by_idx[agg_feat].agg(agg_funcs)
+        df_agg.columns = [f"{col[0]}_{col[1]}" for col in df_agg.columns]
+        fuel = fuel.merge(df_agg.reset_index(), how="left", on="idx")
+
+    return fuel
+
+
+def process_flight_split(
+    fid: str,
+    in_dir: Path,
+    flight_set: FlightSet | None = None,
+    split_funcs: List = ["mean", "std"],
+    split_feat: List | pd.Index | str | None = None,
+    split: int = 0,
+):
+    """
+    Args:
+        fid: flight_id
+        in_dir: where preprocessed flights are stored
+        flight_set: FlightSet.Train|RANK|FINAL
+        agg_funcs: functions to be passed to DataFrame.GroupBy.agg
+        split_feat: features columns you want to split, must be list or Index, if it is str, must be 'all'
+        split: number of even split based on segment time, split=1 will divide the features in to 2 parts
+    """
+    if split_feat is not None and (split is None or split < 1):
+        print("split feature provided but split value is invalid")
+        return None
+
+    df = pd.read_parquet(in_dir / f"{fid}.parquet")
+
+    fuel = data.get_fuel_id(fid, flight_set)
+
+    # assign fuel idx and split to flight segments
+    df = df.assign(idx=None, split=None)
+
+    for i, row in fuel.iterrows():
+        # assign segments to fuel idx
+        mask = (df.timestamp >= row.start) & (df.timestamp <= row.end)
+        df.loc[mask, "idx"] = row.idx
+
         # split the segments based on time
         if split:
             shift = pd.to_timedelta(row.seg_duration / (split + 1), "s")
@@ -113,37 +154,18 @@ def process_flight_agg(
                 )
                 df.loc[split_mask, "split"] = i
 
-    agg_feat = df.columns[df.dtypes == "float64"].drop(labels=["tow_est_kg"])
-    if "tow_est_kg" in agg_feat:
-        agg_feat = agg_feat.drop(labels=["tow_est_kg"])
-    cat_feat = ["phase"]
-
-    df_by_idx = df.groupby(["idx"])
-
-    # merge categorical features based on the first value
-    df_cat = df_by_idx[cat_feat].first()
-    fuel = fuel.merge(df_cat, how="left", on="idx")
-
     if type(split_feat) is str and split_feat == "all":
-        split_feat = agg_feat
+        split_feat = df.columns[df.dtypes == "float64"].drop(labels=["tow_est_kg"])
 
     if split:
         # aggregate data by split
         df_by_split = df.groupby(["idx", "split"])
-        df_agg_split = df_by_split[split_feat].agg(agg_funcs).unstack(level="split")
+        df_agg_split = df_by_split[split_feat].agg(split_funcs).unstack(level="split")
         df_agg_split.columns = [
             f"{col[0]}_{col[1]}_{col[2]}" for col in df_agg_split.columns
         ]
-        fuel = fuel.merge(df_agg_split.reset_index(), how="left", on="idx")
 
-    agg_feat = agg_feat.drop(split_feat) if split_feat is not None else agg_feat
-    if len(agg_feat) > 0:
-        # aggregate data no split
-        df_agg = df_by_idx[agg_feat].agg(agg_funcs)
-        df_agg.columns = [f"{col[0]}_{col[1]}" for col in df_agg.columns]
-        fuel = fuel.merge(df_agg.reset_index(), how="left", on="idx")
-
-    return fuel
+        return df_agg_split.reset_index()
 
 
 def infer_from_dir(dir: Path):
@@ -215,19 +237,18 @@ def make_lgbm_dataset(
     out_dir: Path | None = None,
     flight_set: FlightSet | None = None,
     agg_funcs: List = ["mean", "std"],
+    split_funcs: List = ["mean", "std"],
     split_feat: List | pd.Index | str = None,
     split: int = 0,
 ):
-    results = run_proc(
+    result_agg = run_proc(
         process_func=process_flight_agg,
         in_dir=in_dir,
         flight_set=flight_set,
         agg_funcs=agg_funcs,
-        split_feat=split_feat,
-        split=split,
     )
     df = (
-        pd.concat(results)
+        pd.concat(result_agg)
         .sort_values(by="idx")
         .reset_index(drop=True)
         .merge(
@@ -236,6 +257,18 @@ def make_lgbm_dataset(
             how="left",
         )
     )
+    if split_feat is not None and split > 0:
+        result_split = run_proc(
+            process_func=process_flight_split,
+            in_dir=in_dir,
+            flight_set=flight_set,
+            split_funcs=split_funcs,
+            split_feat=split_feat,
+            split=split,
+        )
+        df = df.merge(
+            pd.concat(result_split).reset_index(drop=True), on="idx", how="left"
+        )
     if out_dir is not None:
         out_dir.mkdir(exist_ok=True)
         file_name = f"df_lgbm_{flight_set.name.lower()}.parquet"

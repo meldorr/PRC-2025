@@ -73,6 +73,22 @@ class FlightSet(Enum):
             return cls.UNKNOWN
 
 
+def get_rawraw_df(fid, flight_set: FlightSet | None = None):
+    if flight_set is None:
+        flight_set = FlightSet.get_set(fid)
+
+    if flight_set == FlightSet.TRAIN:
+        df_path = train_traj_dir / f"{fid}.parquet"
+    elif flight_set == FlightSet.RANK:
+        df_path = rank_traj_dir / f"{fid}.parquet"
+    elif flight_set == FlightSet.FINAL:
+        df_path = final_traj_dir / f"{fid}.parquet"
+    else:
+        warnings.warn(f"flight {fid} not found in train and rank!!!!")
+        return None
+    return pd.read_parquet(df_path)
+
+
 def get_raw_df(fid, flight_set: FlightSet | None = None):
     if flight_set is None:
         flight_set = FlightSet.get_set(fid)
@@ -106,7 +122,7 @@ def get_raw_df(fid, flight_set: FlightSet | None = None):
     valid_mask &= (df.longitude >= -180) & (df.longitude <= 180)
 
     # drop data where ground speed that are too slow while above certain altitude, could be because of gps jamming
-    valid_mask &= ~((df.groundspeed <= 200) & (df.altitude >= 20000))
+    # valid_mask &= ~((df.groundspeed <= 200) & (df.altitude >= 20000))
     df = df[valid_mask].reset_index(drop=True)
     return df
 

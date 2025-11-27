@@ -13,3 +13,19 @@ def get_last_sub_ver():
     else:
         print("no version found; stderr:", proc.stderr.strip())
         return None
+    
+def submit(parquet_path):
+    import subprocess
+    
+    cmd = f"mc cp {parquet_path} opensky/prc-2025-resourcefuel-quiver/"
+    proc = subprocess.run(cmd, shell=True, timeout=60)
+
+def check_score(version):
+    import subprocess
+    cmd = f"mc cat opensky/prc-2025-resourceful-quiver/resourceful-quiver_v{version}.parquet_result.json"
+    proc = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=60)
+    result = proc.stdout.strip()
+    if result:
+        print(result)
+    else:
+        print("no version found; stderr:", proc.stderr.strip())

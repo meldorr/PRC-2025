@@ -198,6 +198,9 @@ def vis_flight_widget(fid):
     elif fset == FlightSet.RANK:
         fig, axs = vis_rank_flight(fid)
         fig.canvas.draw_idle()
+    elif fset== FlightSet.FINAL:
+        fig, axs = vis_final_flight(fid)
+        fig.canvas.draw_idle()
     else:
         pass
 
