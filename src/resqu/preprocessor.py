@@ -390,18 +390,27 @@ class FlightProc(Flight):
         Estimate the mass, based on time flown and maximum take-off and landing weight
         """
         actype = self.data.typecode.iloc[0]
-        ac = openap.prop.aircraft(actype.lower())
-        mtow = ac.get("mtow")
-        mlw = ac.get("mlw")
+        ac = openap.prop.aircraft(actype.lower(), use_synonym=True)
 
-        t_to = self.flight_info.takeoff.iloc[0]
-        t_ld = self.flight_info.landed.iloc[0]
+        # Take-off and landing weight estimation
+        tow = 0.8*ac.get('mtow')
+        lw = 0.5*(ac.get("mlw") + ac.get('oew'))
 
+        # Take-off and landing time
+        t_to = self.flight_info.takeoff
+        t_ld = self.flight_info.landed
+
+        # Percentage flown of total time
         p_flown = (self.data.timestamp - t_to).dt.total_seconds() / (
             t_ld - t_to
         ).total_seconds()
+        
+        # Correct for points before take-off and after landing
+        p_flown = (p_flown).where(p_flown < 0., 0.)
+        p_flown = (p_flown).where(p_flown > 1., 1.)
 
-        mass = mtow - p_flown * (mtow - mlw)
+        # Estimate mass
+        mass = tow - p_flown * (tow - lw)
 
         return self.assign(mass_timeflown_kg=mass)
 
@@ -481,9 +490,11 @@ class FlightProc(Flight):
 
     def energy(self):
         self.data["wing_surface"], self.data["cd0"], self.data["k"] = (
-            Energy.aerodynamic_properties(self.data.typecode)
+            Energy.aerodynamic_properties(self.data.typecode.iloc[0])
         )
-        _, self.data["pressure"], _ = Energy.isa(self.data.altitude)
+        temperature, self.data["pressure"], _ = Energy.isa(self.data.altitude)
+        if not 'temperature' in self.data.columns:
+            self.data['temperature'] = temperature
         self.data["density"] = Energy.density_from_temperature(
             self.data.temperature, self.data.pressure
         )

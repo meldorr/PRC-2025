@@ -51,11 +51,11 @@ gamma = 1.4     # [-]
 
 class Energy:
     @staticmethod
-    def aerodynamic_properties(typecode: pd.Series) -> tuple[pd.Series, pd.Series, pd.Series]:
+    def aerodynamic_properties(typecode: pd.Series|str) -> tuple[pd.Series, pd.Series, pd.Series]:
         """
         Get relevant areodynamic properties
         Args:
-            typecode (Series): aircraft type code
+            typecode (Series|str): aircraft type code
         Returns:
             surface (Series): wing surface area [m2]
             cd0 (Series): zero-lift drag coefficient [-]
@@ -63,13 +63,13 @@ class Energy:
         """
 
         # DataFrame with multiple type codes
-        if len(typecode.unique()) > 1:
+        if not isinstance(typecode, str) and len(typecode.unique()) > 1:
             # Collect relevant parameters
             surfaces = dict()
             cd0s = dict()
             ks = dict()
-            for actype in openap.prop.available_aircraft():
-                ac = openap.prop.aircraft(actype)
+            for actype in openap.prop.available_aircraft(use_synonym=True):
+                ac = openap.prop.aircraft(actype, use_synonym=True)
                 surfaces[actype.upper()] = ac.get('wing').get('area')
                 if 'drag' in ac.keys():
                     cd0s[actype.upper()] = ac.get('drag').get('cd0')
@@ -81,7 +81,8 @@ class Energy:
             k = typecode.map(ks)
         # DataFrame with just one type code
         else:
-            ac = openap.prop.aircraft(typecode.iloc[0])
+            typecode = typecode if isinstance(typecode, str) else typecode.iloc[0]
+            ac = openap.prop.aircraft(typecode, use_synonym=True)
 
             surface = [ac.get('wing').get('area')]*len(typecode)
             cd0 = [ac.get('drag').get('cd0') if 'drag' in ac.keys() else np.nan]*len(typecode)
