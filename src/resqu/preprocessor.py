@@ -212,10 +212,12 @@ class FlightProc(Flight):
         return self.assign(
             ts=(self.data.timestamp - self.data.timestamp.iloc[0]).dt.total_seconds()
         )
-    
+
     def tas_from_gs(self):
         tas = self.data.TAS.values
-        tas[np.where(np.isnan(tas))] = self.data.groundspeed.values[np.where(np.isnan(tas))]
+        tas[np.where(np.isnan(tas))] = self.data.groundspeed.values[
+            np.where(np.isnan(tas))
+        ]
         alt = self.data.altitude.values
         mach = openap.aero.tas2mach(tas * openap.aero.kts, alt * openap.aero.ft)
         cas = openap.aero.tas2cas(tas * openap.aero.kts, alt * openap.aero.ft)
@@ -393,8 +395,8 @@ class FlightProc(Flight):
         ac = openap.prop.aircraft(actype.lower(), use_synonym=True)
 
         # Take-off and landing weight estimation
-        tow = 0.8*ac.get('mtow')
-        lw = 0.5*(ac.get("mlw") + ac.get('oew'))
+        tow = 0.8 * ac.get("mtow")
+        lw = 0.5 * (ac.get("mlw") + ac.get("oew"))
 
         # Take-off and landing time
         t_to = self.flight_info.takeoff
@@ -404,15 +406,13 @@ class FlightProc(Flight):
         p_flown = (self.data.timestamp - t_to).dt.total_seconds() / (
             t_ld - t_to
         ).total_seconds()
-        
+
         # Correct for points before take-off and after landing
-        p_flown = (p_flown).where(p_flown < 0., 0.)
-        p_flown = (p_flown).where(p_flown > 1., 1.)
+        p_flown = np.clip(p_flown, 0, 1)
 
         # Estimate mass
         mass = tow - p_flown * (tow - lw)
-
-        return self.assign(mass_timeflown_kg=mass)
+        return self.assign(mass_est_tf=mass)
 
     def est_dist(self):
         # f = self.cumulative_distance()
@@ -437,6 +437,19 @@ class FlightProc(Flight):
 
         return self.assign(ff_kgs_est=ff, mass_est=mass)
 
+    def est_ff_mass_tf(self):
+        ac = self.data.typecode.iloc[0]
+        mass = self.data.mass_est_tf
+        tas = self.data.TAS
+        alt = self.data.altitude
+        vs = self.data.vertical_rate
+        # dt = self.data.ts.diff().fillna(0)
+        # for i in range(5):
+        fuel = openap.FuelFlow(ac, use_synonym=True)
+        ff = fuel.enroute(mass=mass, tas=tas, alt=alt, vs=vs)
+
+        return self.assign(ff_kgs_est_mass_tf=ff)
+
     def tas_from_wind(self):
         """
         When ground speed and wind is available, calculate a compute_TAS
@@ -457,7 +470,9 @@ class FlightProc(Flight):
         # ]  # this does not work after resampling
         del vg, dt, vgx, vgy, vax, vay, va
         alt = self.data.altitude
-        compute_mach = openap.aero.tas2mach(compute_tas * openap.aero.kts, alt * openap.aero.ft)
+        compute_mach = openap.aero.tas2mach(
+            compute_tas * openap.aero.kts, alt * openap.aero.ft
+        )
         compute_cas = (
             openap.aero.tas2cas(compute_tas * openap.aero.kts, alt * openap.aero.ft)
             / openap.aero.kts
@@ -465,8 +480,8 @@ class FlightProc(Flight):
         return self.assign(
             # airdist=airdist.cumsum() / 1000,
             compute_TAS=compute_tas,
-            compute_mach = compute_mach,
-            compute_CAS = compute_cas,
+            compute_mach=compute_mach,
+            compute_CAS=compute_cas,
         )
 
     def fill_tas_outside_window(self):
@@ -493,14 +508,14 @@ class FlightProc(Flight):
             Energy.aerodynamic_properties(self.data.typecode.iloc[0])
         )
         temperature, self.data["pressure"], _ = Energy.isa(self.data.altitude)
-        if not 'temperature' in self.data.columns:
-            self.data['temperature'] = temperature
+        if "temperature" not in self.data.columns:
+            self.data["temperature"] = temperature
         self.data["density"] = Energy.density_from_temperature(
             self.data.temperature, self.data.pressure
         )
         self.data["drag"] = Energy.drag_estimate(
             self.data.TAS,
-            self.data.mass_timeflown_kg,
+            self.data.mass_est_tf,
             self.data.density,
             self.data.wing_surface,
             self.data.cd0,
@@ -509,15 +524,16 @@ class FlightProc(Flight):
         self.data["acceleration"] = Energy.acceleration(
             self.data.TAS, self.data.timestamp
         )
+        self.data["acceleration"] = self.data["acceleration"].fillna(0)
         self.data["thrust"] = Energy.thrust_estimate(
             self.data.vertical_rate,
-            self.data.mass_timeflown_kg,
+            self.data.mass_est_tf,
             self.data.TAS,
             self.data.acceleration,
             self.data.drag,
         )
         return self
-    
+
     def mach_CAS_from_compute_TAS(self):
         tas = self.data.compute_TAS
         alt = self.data.altitude
@@ -527,6 +543,14 @@ class FlightProc(Flight):
             / openap.aero.kts
         )
         return self.assign(compute_mach=mach, compute_CAS=cas)
+
+    def work_done(self):
+        dt = self.data.ts.diff().fillna(0)
+        thrust = self.data.thrust
+        tas_ms = self.data.TAS * openap.extra.aero.kts
+        work = np.cumsum(thrust * tas_ms * dt)
+
+        return self.assign(work=work)
 
 
 class Preprocessor:
@@ -569,34 +593,34 @@ class Preprocessor:
         self.meteo_grid = grid
         return self
 
-    @staticmethod
-    def pipe_v2(fid, flight_set, preproc_dir, meteo_grid):
-        df = data.get_raw_df(fid, flight_set)
-        flight = FlightProc(df, flight_set)
-        (
-            flight.add_airport()
-            .interp_lla()
-            .estimate_missing_sparse_cluster()
-            .filter(
-                altitude=17,
-                latitude=17,
-                longitude=17,
-                vertical_rate=3,
-                groundspeed=5,
-                track=17,
-            )
-            .resample("1s", projection="lcc")
-            .ts()
-            .phases()
-            .tas_from_mach_cas()
-            .get_wind(meteo_grid)
-            .tas_from_wind()
-            .fill_tas_outside_window()
-            .estimate_mass_24_chgpt()
-            .est_ff()
-            .to_parquet(preproc_dir / f"{fid}.parquet")
-        )
-        return True
+    # @staticmethod
+    # def pipe_v2(fid, flight_set, preproc_dir, meteo_grid):
+    #     df = data.get_raw_df(fid, flight_set)
+    #     flight = FlightProc(df, flight_set)
+    #     (
+    #         flight.add_airport()
+    #         .interp_lla()
+    #         .estimate_missing_sparse_cluster()
+    #         .filter(
+    #             altitude=17,
+    #             latitude=17,
+    #             longitude=17,
+    #             vertical_rate=3,
+    #             groundspeed=5,
+    #             track=17,
+    #         )
+    #         .resample("1s", projection="lcc")
+    #         .ts()
+    #         .phases()
+    #         .tas_from_mach_cas()
+    #         .get_wind(meteo_grid)
+    #         .tas_from_wind()
+    #         .fill_tas_outside_window()
+    #         .estimate_mass_24_chgpt()
+    #         .est_ff()
+    #         .to_parquet(preproc_dir / f"{fid}.parquet")
+    #     )
+    #     return True
 
     @staticmethod
     def pipe_v1(fid, flight_set, preproc_dir):
@@ -648,8 +672,11 @@ class Preprocessor:
         return True
 
     @staticmethod
-    def pipe_best(fid, flight_set, preproc_dir,
-                  ):
+    def pipe_best(
+        fid,
+        flight_set,
+        preproc_dir,
+    ):
         df = data.get_rawraw_df(fid, flight_set)
         flight = FlightProc(df, flight_set)
         (

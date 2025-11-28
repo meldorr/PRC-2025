@@ -8,7 +8,7 @@ import click
 @click.option("-j", "--jobs", default=8, help="number of jobs")
 @click.option("-v", "--version", default="v0", help="version postfix")
 def main(jobs, version):
-    ver = "v0_wind"
+    ver = version
     in_dir_train = data.data_dir / f"flights_train_preproc_{ver}"
     in_dir_rank = data.data_dir / f"flights_rank_preproc_{ver}"
     in_dir_final = data.data_dir / f"flights_final_preproc_{ver}"
