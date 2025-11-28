@@ -3,6 +3,7 @@
 import numpy as np
 import pandas as pd
 import openap
+from openap.drag import Drag
 from traffic.core import Flight
 
 # ----- Units -----
@@ -61,6 +62,7 @@ class Energy:
             cd0 (Series): zero-lift drag coefficient [-]
             k (Series): lift-induced drag factor [-]
         """
+        typecode = typecode.upper()
 
         # DataFrame with multiple type codes
         if not isinstance(typecode, str) and len(typecode.unique()) > 1:
@@ -70,26 +72,34 @@ class Energy:
             ks = dict()
             for actype in openap.prop.available_aircraft(use_synonym=True):
                 ac = openap.prop.aircraft(actype, use_synonym=True)
-                surfaces[actype.upper()] = ac.get('wing').get('area')
-                if 'drag' in ac.keys():
-                    cd0s[actype.upper()] = ac.get('drag').get('cd0')
-                    ks[actype.upper()] = ac.get('drag').get('k')
+                drag = Drag(ac=actype, use_synonym=True)
+                surfaces[actype.upper()] = float(ac.get('wing').get('area'))
+                cd0s[actype.upper()] = float(drag.polar.get('clean').get('cd0'))
+                ks[actype.upper()] = float(drag.polar.get('clean').get('k'))
             
             # Map to DataFrame
-            surface = typecode.map(surfaces)
-            cd0 = typecode.map(cd0s)
-            k = typecode.map(ks)
-        # DataFrame with just one type code
-        else:
-            typecode = typecode if isinstance(typecode, str) else typecode.iloc[0]
+            surface = pd.Series(typecode.map(surfaces))
+            cd0 = pd.Series(typecode.map(cd0s))
+            k = pd.Series(typecode.map(ks))
+        # Typecode as string
+        elif isinstance(typecode, str):
             ac = openap.prop.aircraft(typecode, use_synonym=True)
+            drag = Drag(ac=typecode, use_synonym=True)
 
-            surface = [ac.get('wing').get('area')]*len(typecode)
-            cd0 = [ac.get('drag').get('cd0') if 'drag' in ac.keys() else np.nan]*len(typecode)
-            k = [ac.get('drag').get('k') if 'drag' in ac.keys() else np.nan]*len(typecode)
-        
-        return pd.Series(surface), pd.Series(cd0), pd.Series(k)
-    
+            surface = float(ac.get('wing').get('area'))
+            cd0 = float(drag.polar.get('clean').get('cd0'))
+            k = float(drag.polar.get('clean').get('k'))
+        # Typecode as Series
+        else:
+            ac = openap.prop.aircraft(typecode.iloc[0], use_synonym=True)
+            drag = Drag(ac=typecode.iloc[0], use_synonym=True)
+
+            surface = pd.Series([float(ac.get('wing').get('area'))]*len(typecode))
+            cd0 = pd.Series([float(drag.polar.get('clean').get('cd0'))]*len(typecode))
+            k = pd.Series([float(drag.polar.get('clean').get('k'))]*len(typecode))
+
+        return surface, cd0, k
+
     @staticmethod
     def isa(alt: pd.Series, deltaT: float = 0.) -> tuple[pd.Series, pd.Series, pd.Series]:
         """
@@ -256,21 +266,3 @@ class Energy:
         W = np.sum(W[:-1])
 
         return float(W)
-
-
-def energy_pipe(flight_segment: Flight):
-    """
-    0. aero properties, don't have to add to the dataframe or not
-    1. get acceleration
-    2. drag
-    3. thrust
-    """
-    df = flight_segment.data
-    df['wing_surface'], df['cd0'], df['k'] = Energy.aerodynamic_properties(df)
-    _, df['pressure'], _ = Energy.isa(df)
-    df['density'] = Energy.density_from_temperature(df.temperature, df.pressure)
-    df['drag'] = Energy.drag_estimate(df)
-    df['acceleration'] = Energy.acceleration(df)
-    df['thrust'] = Energy.thrust_estimate(df)
-
-    return Flight(df)
