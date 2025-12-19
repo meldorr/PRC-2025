@@ -389,7 +389,7 @@ class FlightProc(Flight):
 
     def est_mass_timeflown(self):
         """
-        Estimate the mass, based on time flown and maximum take-off and landing weight
+        Estimate the mass, based on time flown and maximum take-off and landing weight (heuristic estimation)
         """
         actype = self.data.typecode.iloc[0]
         ac = openap.prop.aircraft(actype.lower(), use_synonym=True)
@@ -504,6 +504,9 @@ class FlightProc(Flight):
         return self.drop(columns=actual_col)
 
     def energy(self):
+        """
+        Add thrust estimation and relevant data needed for it
+        """
         self.data["wing_surface"], self.data["cd0"], self.data["k"] = (
             Energy.aerodynamic_properties(self.data.typecode.iloc[0])
         )
@@ -545,6 +548,9 @@ class FlightProc(Flight):
         return self.assign(compute_mach=mach, compute_CAS=cas)
 
     def work_done(self):
+        """
+        Add cumulative work done column, based on Thrust and TAS
+        """
         dt = self.data.ts.diff().fillna(0)
         thrust = self.data.thrust
         tas_ms = self.data.TAS * openap.extra.aero.kts
