@@ -1,0 +1,37 @@
+{
+  "description": "Fuel estimate [kg] target. Groups: ADS-B + ACARS. n_estimators: 5000",
+  "cols_to_take": [
+    "seg_duration",
+    "seg_dist",
+    "flight_duration",
+    "full_flight_dist",
+    "aircraft_type",
+    "phase",
+    "altitude_mean",
+    "groundspeed_mean",
+    "groundspeed_std",
+    "track_mean",
+    "track_std",
+    "vertical_rate_min",
+    "vertical_rate_max",
+    "vertical_rate_mean",
+    "vertical_rate_std",
+    "mach_mean",
+    "mach_std",
+    "TAS_mean",
+    "TAS_std",
+    "CAS_mean",
+    "CAS_std"
+  ],
+  "score": 219.134,
+  "base_params": {
+    "n_estimators": 5000,
+    "learning_rate": 0.01,
+    "subsample": 0.8,
+    "colsample_bytree": 0.8,
+    "reg_lambda": 0.5,
+    "reg_alpha": 0.1,
+    "metric": "rmse",
+    "random_state": 42
+  }
+}
